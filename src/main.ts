@@ -1,7 +1,9 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
+import { NestExpressApplication } from "@nestjs/platform-express";
 import helmet from "helmet";
 import { ValidationPipe } from "@nestjs/common";
+import { join } from "path";
 import { AppException } from "./common/errors/app.exception";
 import { ErrorCode } from "./common/errors/error-codes";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
@@ -12,8 +14,11 @@ import * as dotenv from "dotenv";
 dotenv.config();
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.use(helmet());
+  app.useStaticAssets(join(process.cwd(), "uploads"), {
+    prefix: "/uploads/",
+  });
   app.enableCors({
     origin: process.env.CORS_ORIGIN || "*",
     exposedHeaders: [

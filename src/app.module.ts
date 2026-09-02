@@ -8,6 +8,8 @@ import { WebsocketModule } from "./websocket/websocket.module";
 import { CommonModule } from "./common/common.module";
 import { HealthController } from "./health/health.controller";
 import { ExercisesModule } from "./exercises/exercises.module";
+import { FriendsModule } from "./friends/friends.module";
+import { ProfileModule } from "./profile/profile.module";
 
 @Module({
   imports: [
@@ -19,6 +21,8 @@ import { ExercisesModule } from "./exercises/exercises.module";
     AuthModule,
     WebsocketModule,
     ExercisesModule,
+    FriendsModule,
+    ProfileModule,
   ],
   controllers: [HealthController],
 })

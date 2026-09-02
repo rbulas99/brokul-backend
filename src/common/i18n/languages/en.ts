@@ -18,6 +18,18 @@ export default {
   EXERCISE_ALREADY_REMOVED: "Exercise is already removed",
   EXERCISE_NOT_REMOVED: "Exercise is not removed",
   EXERCISE_INVALID_BODY_PART: "Invalid exercise body part",
+  USER_NOT_FOUND: "User not found",
+  FRIEND_REQUEST_NOT_FOUND: "Friend request not found",
+  FRIEND_REQUEST_SELF: "You cannot send a friend request to yourself",
+  FRIEND_REQUEST_ALREADY_SENT:
+    "A friend request has already been sent to this user",
+  FRIEND_REQUEST_ALREADY_RECEIVED:
+    "This user has already sent you a friend request",
+  FRIEND_REQUEST_NOT_RECEIVER: "Only the receiver can accept or decline this request",
+  FRIEND_REQUEST_NOT_SENDER: "Only the sender can cancel this request",
+  FRIEND_ALREADY_EXISTS: "This user is already your friend",
+  FRIEND_NOT_FOUND: "Friendship not found",
+  FRIENDSHIP_CONFLICT: "Friendship state conflict",
   VALIDATION_ERROR: "Invalid data",
   RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
   NOT_FOUND: "Not found",

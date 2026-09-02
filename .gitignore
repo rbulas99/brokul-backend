@@ -28,6 +28,7 @@ coverage/
 .tmp/
 tmp/
 temp/
+uploads/
 
 # Package manager caches
 .npm/

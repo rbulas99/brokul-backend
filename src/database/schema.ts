@@ -17,6 +17,8 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   emailVerified: booleanCol("email_verified").notNull(),
   isAdmin: booleanCol("is_admin").default(false).notNull(),
+  bio: text("bio"),
+  avatarUrl: text("avatar_url"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -63,5 +65,26 @@ export const exercises = pgTable(
     isRemovedIdx: index("exercises_is_removed_idx").on(table.isRemoved),
     namePlIdx: index("exercises_name_pl_idx").on(table.namePl),
     nameEnIdx: index("exercises_name_en_idx").on(table.nameEn),
+  }),
+);
+
+export const friendships = pgTable(
+  "friendships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    senderId: uuid("sender_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    receiverId: uuid("receiver_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: varchar("status", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    senderIdIdx: index("friendships_sender_id_idx").on(table.senderId),
+    receiverIdIdx: index("friendships_receiver_id_idx").on(table.receiverId),
+    statusIdx: index("friendships_status_idx").on(table.status),
   }),
 );

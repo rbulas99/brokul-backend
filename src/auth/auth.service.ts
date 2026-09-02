@@ -194,6 +194,8 @@ export class AuthService {
       email: user.email,
       emailVerified: user.emailVerified,
       isAdmin: user.isAdmin,
+      bio: user.bio,
+      avatarUrl: user.avatarUrl,
       createdAt: user.createdAt,
     };
   }

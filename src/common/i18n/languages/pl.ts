@@ -18,6 +18,19 @@ export default {
   EXERCISE_ALREADY_REMOVED: "Ćwiczenie jest już usunięte",
   EXERCISE_NOT_REMOVED: "Ćwiczenie nie jest usunięte",
   EXERCISE_INVALID_BODY_PART: "Nieprawidłowa partia ciała ćwiczenia",
+  USER_NOT_FOUND: "Nie znaleziono użytkownika",
+  FRIEND_REQUEST_NOT_FOUND: "Nie znaleziono zaproszenia do znajomych",
+  FRIEND_REQUEST_SELF: "Nie możesz wysłać zaproszenia do samego siebie",
+  FRIEND_REQUEST_ALREADY_SENT:
+    "Zaproszenie do tego użytkownika zostało już wysłane",
+  FRIEND_REQUEST_ALREADY_RECEIVED:
+    "Ten użytkownik wysłał już do Ciebie zaproszenie",
+  FRIEND_REQUEST_NOT_RECEIVER:
+    "Tylko odbiorca może zaakceptować albo odrzucić to zaproszenie",
+  FRIEND_REQUEST_NOT_SENDER: "Tylko nadawca może anulować to zaproszenie",
+  FRIEND_ALREADY_EXISTS: "Ten użytkownik jest już Twoim znajomym",
+  FRIEND_NOT_FOUND: "Nie znaleziono znajomości",
+  FRIENDSHIP_CONFLICT: "Konflikt stanu znajomości",
   VALIDATION_ERROR: "Nieprawidłowe dane",
   RATE_LIMIT_EXCEEDED: "Przekroczono limit zapytań",
   NOT_FOUND: "Nie znaleziono",

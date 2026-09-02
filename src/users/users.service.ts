@@ -10,6 +10,8 @@ export type UserRecord = {
   passwordHash: string;
   emailVerified: boolean;
   isAdmin: boolean;
+  bio: string | null;
+  avatarUrl: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
