@@ -2,7 +2,7 @@ import { Controller, Get } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { DatabaseService } from "../database/database.service";
 
-@ApiTags("health")
+@ApiTags("Health")
 @Controller()
 export class HealthController {
   constructor(private db: DatabaseService) {}

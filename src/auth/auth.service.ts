@@ -193,6 +193,7 @@ export class AuthService {
       username: user.username,
       email: user.email,
       emailVerified: user.emailVerified,
+      isAdmin: user.isAdmin,
       createdAt: user.createdAt,
     };
   }

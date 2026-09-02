@@ -9,6 +9,7 @@ export type UserRecord = {
   email: string;
   passwordHash: string;
   emailVerified: boolean;
+  isAdmin: boolean;
   createdAt: Date;
   updatedAt: Date;
 };

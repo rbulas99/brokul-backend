@@ -8,6 +8,7 @@
     "start:prod": "node dist/main.js",
     "db:generate": "drizzle-kit generate:pg --out migrations --schema src/database/schema.ts",
     "db:migrate": "drizzle-kit push --preview-feature",
+    "db:seed:exercises": "psql \"$DATABASE_URL\" -f scripts/seed-exercises.sql",
     "lint": "eslint \"src/**/*.{ts,js}\" --fix",
     "test": "jest",
     "test:e2e": "jest --config ./jest-e2e.json"
@@ -42,6 +43,7 @@
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
+    "@nestjs/testing": "^10.4.22",
     "@types/express": "^4.17.17",
     "@types/jest": "^29.5.3",
     "@types/node": "^20.4.2",

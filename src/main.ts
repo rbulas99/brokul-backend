@@ -2,6 +2,8 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import helmet from "helmet";
 import { ValidationPipe } from "@nestjs/common";
+import { AppException } from "./common/errors/app.exception";
+import { ErrorCode } from "./common/errors/error-codes";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "./app.module";
 import { GlobalExceptionFilter } from "./common/errors/global-exception.filter";
@@ -12,13 +14,25 @@ dotenv.config();
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.use(helmet());
-  app.enableCors({ origin: process.env.CORS_ORIGIN || "*" });
+  app.enableCors({
+    origin: process.env.CORS_ORIGIN || "*",
+    exposedHeaders: [
+      "X-Page",
+      "X-Limit",
+      "X-Total-Count",
+      "X-Total-Pages",
+    ],
+  });
 
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
+      exceptionFactory: (errors) =>
+        new AppException(ErrorCode.VALIDATION_ERROR, 400, {
+          fields: errors.map((error) => error.property),
+        }),
     }),
   );
 
@@ -27,7 +41,7 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle("Backend API")
-    .setDescription("Authentication, health check, and WebSocket backend API")
+    .setDescription("Training backend API with authentication and exercises")
     .setVersion("0.1.0")
     .addBearerAuth()
     .build();

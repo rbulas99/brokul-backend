@@ -7,6 +7,7 @@ import { EmailModule } from "./email/email.module";
 import { WebsocketModule } from "./websocket/websocket.module";
 import { CommonModule } from "./common/common.module";
 import { HealthController } from "./health/health.controller";
+import { ExercisesModule } from "./exercises/exercises.module";
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { HealthController } from "./health/health.controller";
     EmailModule,
     AuthModule,
     WebsocketModule,
+    ExercisesModule,
   ],
   controllers: [HealthController],
 })
