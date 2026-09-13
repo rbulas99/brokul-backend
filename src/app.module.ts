@@ -10,6 +10,8 @@ import { HealthController } from "./health/health.controller";
 import { ExercisesModule } from "./exercises/exercises.module";
 import { FriendsModule } from "./friends/friends.module";
 import { ProfileModule } from "./profile/profile.module";
+import { WorkoutsModule } from "./workouts/workouts.module";
+import { WorkoutTemplatesModule } from "./workout-templates/workout-templates.module";
 
 @Module({
   imports: [
@@ -23,6 +25,8 @@ import { ProfileModule } from "./profile/profile.module";
     ExercisesModule,
     FriendsModule,
     ProfileModule,
+    WorkoutsModule,
+    WorkoutTemplatesModule,
   ],
   controllers: [HealthController],
 })

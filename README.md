@@ -11,7 +11,7 @@ Run with Docker:
 docker compose up --build
 ```
 
-API: http://localhost:3000
+API: http://192.168.100.33:3000
 
 Key endpoints:
 - `POST /auth/register` — register (username + email + password)
@@ -27,7 +27,7 @@ WebSocket: Socket.IO with JWT handshake. Example client:
 
 ```ts
 import { io } from 'socket.io-client';
-const socket = io('http://localhost:3000', { auth: { token: accessToken } });
+const socket = io('http://192.168.100.33:3000', { auth: { token: accessToken } });
 socket.on('connect', () => console.log('connected'));
 socket.emit('ping', null, (res) => console.log('pong', res));
 ```

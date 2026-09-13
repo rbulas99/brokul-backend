@@ -19,6 +19,9 @@ export default {
   EXERCISE_NOT_REMOVED: "Exercise is not removed",
   EXERCISE_INVALID_BODY_PART: "Invalid exercise body part",
   USER_NOT_FOUND: "User not found",
+  USER_WEIGHT_NOT_FOUND: "Weight entry not found",
+  USER_WEIGHT_DATE_ALREADY_EXISTS:
+    "Weight entry for this date already exists",
   FRIEND_REQUEST_NOT_FOUND: "Friend request not found",
   FRIEND_REQUEST_SELF: "You cannot send a friend request to yourself",
   FRIEND_REQUEST_ALREADY_SENT:
@@ -30,6 +33,41 @@ export default {
   FRIEND_ALREADY_EXISTS: "This user is already your friend",
   FRIEND_NOT_FOUND: "Friendship not found",
   FRIENDSHIP_CONFLICT: "Friendship state conflict",
+  WORKOUT_NOT_FOUND: "Workout not found",
+  WORKOUT_NOT_PARTICIPANT: "You are not a participant of this workout",
+  WORKOUT_NOT_CREATOR: "Only the workout creator can do this",
+  WORKOUT_NOT_ACTIVE: "Workout is not active",
+  WORKOUT_ACTIVE_ALREADY_EXISTS:
+    "One of the participants already has an active workout",
+  WORKOUT_ALREADY_COMPLETED: "Workout is already completed",
+  WORKOUT_PARTICIPANT_NOT_FRIEND:
+    "Workout participants must be accepted friends",
+  WORKOUT_PARTICIPANT_INVALID: "Invalid workout participant",
+  WORKOUT_PARTICIPANT_DUPLICATE: "Duplicate workout participant",
+  WORKOUT_TOO_MANY_PARTICIPANTS: "Too many workout participants",
+  WORKOUT_BLOCK_NOT_FOUND: "Workout block not found",
+  WORKOUT_BLOCK_POSITION_INVALID: "Workout block position is invalid",
+  WORKOUT_BLOCK_EXERCISE_NOT_FOUND: "Workout block exercise not found",
+  WORKOUT_EXERCISE_NOT_AVAILABLE: "Exercise is not available for new workouts",
+  WORKOUT_SET_NOT_FOUND: "Workout set not found",
+  WORKOUT_SET_NOT_OWNER: "You can only edit your own workout sets",
+  WORKOUT_SET_INVALID_REPS: "Workout set reps must be a positive integer",
+  WORKOUT_SET_INVALID_WEIGHT: "Workout set weight must be zero or positive",
+  WORKOUT_SET_INVALID_DURATION:
+    "Workout set duration must be a positive integer",
+  WORKOUT_SET_REPS_NOT_ALLOWED: "Reps are not allowed for this exercise set",
+  WORKOUT_SET_WEIGHT_NOT_ALLOWED: "Weight is not allowed for this exercise set",
+  WORKOUT_SET_DURATION_NOT_ALLOWED:
+    "Duration is not allowed for this exercise set",
+  WORKOUT_EXERCISE_HAS_SETS:
+    "The exercise cannot be changed because it already has recorded sets",
+  WORKOUT_TEMPLATE_NOT_FOUND: "Workout template not found",
+  WORKOUT_TEMPLATE_EXERCISE_NOT_FOUND:
+    "Workout template exercise not found",
+  WORKOUT_TEMPLATE_EXERCISE_NOT_AVAILABLE:
+    "Exercise is not available for workout templates",
+  WORKOUT_TEMPLATE_POSITION_INVALID:
+    "Workout template exercise position is invalid",
   VALIDATION_ERROR: "Invalid data",
   RATE_LIMIT_EXCEEDED: "Rate limit exceeded",
   NOT_FOUND: "Not found",

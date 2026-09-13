@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Param, Query, Req, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
 import {
   ApiBearerAuth,
@@ -16,7 +16,10 @@ import {
 } from "../common/pagination/pagination";
 import { ExercisesService } from "./exercises.service";
 import { ListExercisesDto } from "./dto/list-exercises.dto";
+import { ListExerciseHistoryDto } from "./dto/list-exercise-history.dto";
 import { ExerciseResponseDto } from "./dto/exercise-response.dto";
+import { ExerciseHistoryResponseDto } from "./dto/exercise-history-response.dto";
+import { ExerciseRankingResponseDto } from "./dto/exercise-ranking-response.dto";
 import { BodyPart } from "./body-part";
 
 @ApiTags("Exercises")
@@ -55,6 +58,35 @@ export class ExercisesController {
     const result = await this.exercises.listForUser(query);
     setPaginationHeaders(res, result.meta);
     return result.items.map(toUserResponse);
+  }
+
+  @ApiOperation({ summary: "List current user's history for exercise" })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
+  @ApiQuery({ name: "limit", required: false, type: Number, example: 20 })
+  @ApiOkResponse({ type: ExerciseHistoryResponseDto, isArray: true })
+  @ApiHeader(paginationHeaders[0])
+  @ApiHeader(paginationHeaders[1])
+  @ApiHeader(paginationHeaders[2])
+  @ApiHeader(paginationHeaders[3])
+  @Get(":id/history")
+  async history(
+    @Req() req: any,
+    @Param("id") id: string,
+    @Query() query: ListExerciseHistoryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.exercises.history(req.user.id, id, query);
+    setPaginationHeaders(res, result.meta);
+    return result.items;
+  }
+
+  @ApiOperation({ summary: "Top 10 friends by estimated 1RM for exercise" })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiOkResponse({ type: ExerciseRankingResponseDto, isArray: true })
+  @Get(":id/ranking")
+  async ranking(@Req() req: any, @Param("id") id: string) {
+    return this.exercises.ranking(req.user.id, id);
   }
 
   @ApiOperation({ summary: "Get exercise by id" })

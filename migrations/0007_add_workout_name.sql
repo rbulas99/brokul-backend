@@ -1,0 +1,2 @@
+ALTER TABLE workouts
+ADD COLUMN IF NOT EXISTS name varchar(120) NOT NULL DEFAULT 'Workout';

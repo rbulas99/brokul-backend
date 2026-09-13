@@ -153,6 +153,40 @@ describe("Exercises (e2e)", () => {
     expect(res.body).toEqual([]);
   });
 
+  it("GET /exercises/:id/history returns paginated exercise history", async () => {
+    const res = await authGet("/exercises/1/history?page=1&limit=20").expect(200);
+    expect(res.headers["x-total-count"]).toBe("1");
+    expect(res.body[0]).toMatchObject({
+      workoutId: "workout-id",
+      workoutName: "Push day",
+      sets: [
+        {
+          position: 1,
+          reps: 5,
+          weight: 100,
+          durationSeconds: null,
+          isWarming: false,
+        },
+      ],
+    });
+  });
+
+  it("GET /exercises/:id/ranking returns top friends by estimated 1RM", async () => {
+    const res = await authGet("/exercises/1/ranking").expect(200);
+    expect(res.body).toEqual([
+      {
+        userId: "friend-id",
+        username: "kuba",
+        oneRepMax: 116.67,
+        weight: 100,
+        reps: 5,
+        workoutId: "friend-workout-id",
+        workoutName: "Push day",
+        completedAt: now.toISOString(),
+      },
+    ]);
+  });
+
   it("USER gets 403 on admin endpoint", async () => {
     await request(app.getHttpServer())
       .get("/admin/exercises")
@@ -231,6 +265,43 @@ function createExerciseServiceMock() {
     update: async (id: string, dto: any) => ({ ...sampleExercises[0], id, ...dto }),
     remove: async () => undefined,
     restore: async (id: string) => ({ ...sampleExercises[6], id, isRemoved: false, removedAt: null }),
+    history: async (_currentUserId: string, _exerciseId: string, query: any) => ({
+      items: [
+        {
+          workoutId: "workout-id",
+          workoutName: "Push day",
+          completedAt: now,
+          sets: [
+            {
+              id: "set-id",
+              position: 1,
+              reps: 5,
+              weight: 100,
+              durationSeconds: null,
+              isWarming: false,
+            },
+          ],
+        },
+      ],
+      meta: {
+        page: query.page ?? 1,
+        limit: query.limit ?? 20,
+        totalCount: 1,
+        totalPages: 1,
+      },
+    }),
+    ranking: async () => [
+      {
+        userId: "friend-id",
+        username: "kuba",
+        oneRepMax: 116.67,
+        weight: 100,
+        reps: 5,
+        workoutId: "friend-workout-id",
+        workoutName: "Push day",
+        completedAt: now,
+      },
+    ],
   };
 }
 

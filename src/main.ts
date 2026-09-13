@@ -7,6 +7,7 @@ import { join } from "path";
 import { AppException } from "./common/errors/app.exception";
 import { ErrorCode } from "./common/errors/error-codes";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { NextFunction, Request, Response } from "express";
 import { AppModule } from "./app.module";
 import { GlobalExceptionFilter } from "./common/errors/global-exception.filter";
 import { LanguageService } from "./common/i18n/language.service";
@@ -15,18 +16,10 @@ dotenv.config();
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.use(helmet());
+  app.use(openCors);
+  app.use(helmet({ crossOriginResourcePolicy: false }));
   app.useStaticAssets(join(process.cwd(), "uploads"), {
     prefix: "/uploads/",
-  });
-  app.enableCors({
-    origin: process.env.CORS_ORIGIN || "*",
-    exposedHeaders: [
-      "X-Page",
-      "X-Limit",
-      "X-Total-Count",
-      "X-Total-Pages",
-    ],
   });
 
   app.useGlobalPipes(
@@ -55,8 +48,33 @@ async function bootstrap() {
 
   const port = process.env.PORT ? parseInt(process.env.PORT) : 3000;
   await app.listen(port);
-  console.log(`HTTP server listening on http://localhost:${port}`);
-  console.log(`Swagger docs available at http://localhost:${port}/docs`);
+  const localIp = process.env.LOCAL_IP || "192.168.100.33";
+  console.log(`HTTP server listening on http://${localIp}:${port}`);
+  console.log(`Swagger docs available at http://${localIp}:${port}/docs`);
 }
 
 bootstrap();
+
+function openCors(req: Request, res: Response, next: NextFunction) {
+  const origin = req.headers.origin || "*";
+  const requestedHeaders = req.headers["access-control-request-headers"];
+  const allowedHeaders =
+    typeof requestedHeaders === "string"
+      ? requestedHeaders
+      : "Authorization, Content-Type, Accept, Origin, X-Requested-With";
+
+  res.header("Access-Control-Allow-Origin", origin);
+  res.header("Access-Control-Allow-Credentials", "true");
+  res.header("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS");
+  res.header("Access-Control-Allow-Headers", allowedHeaders);
+  res.header("Access-Control-Expose-Headers", "X-Page, X-Limit, X-Total-Count, X-Total-Pages");
+  res.header("Access-Control-Allow-Private-Network", "true");
+  res.header("Vary", "Origin");
+
+  if (req.method === "OPTIONS") {
+    res.sendStatus(204);
+    return;
+  }
+
+  next();
+}

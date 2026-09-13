@@ -1,7 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { and, eq, or, sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
-import { friendships, users } from "../database/schema";
+import {
+  friendships,
+  userWeights,
+} from "../database/schema";
 import { UsersService } from "../users/users.service";
 import { AppException } from "../common/errors/app.exception";
 import { ErrorCode } from "../common/errors/error-codes";
@@ -13,9 +16,10 @@ import {
 import { ListFriendsDto } from "./dto/list-friends.dto";
 import { SearchFriendsDto } from "./dto/search-friends.dto";
 import { FriendshipStatus } from "./friendship-status";
+import { WorkoutStatus } from "../workouts/workout-status";
 
 type FriendshipRecord = typeof friendships.$inferSelect;
-type UserPreview = { id: string; username: string };
+type UserPreview = { id: string; username: string; avatarUrl: string | null };
 type Paginated<T> = { items: T[]; meta: PaginationMeta };
 
 @Injectable()
@@ -33,7 +37,8 @@ export class FriendsService {
     const result = await this.db.db.execute(sql`
       SELECT
         u.id AS user_id,
-        u.username
+        u.username,
+        u.avatar_url
       FROM friendships f
       JOIN users u ON u.id = CASE
         WHEN f.sender_id = ${currentUserId} THEN f.receiver_id
@@ -72,7 +77,8 @@ export class FriendsService {
         f.receiver_id,
         f.created_at,
         u.id AS user_id,
-        u.username
+        u.username,
+        u.avatar_url
       FROM friendships f
       JOIN users u ON u.id = f.sender_id
       WHERE f.receiver_id = ${currentUserId}
@@ -108,7 +114,8 @@ export class FriendsService {
         f.receiver_id,
         f.created_at,
         u.id AS user_id,
-        u.username
+        u.username,
+        u.avatar_url
       FROM friendships f
       JOIN users u ON u.id = f.receiver_id
       WHERE f.sender_id = ${currentUserId}
@@ -140,6 +147,7 @@ export class FriendsService {
       SELECT
         u.id,
         u.username,
+        u.avatar_url,
         CASE
           WHEN f.status = 'ACCEPTED' THEN 'FRIEND'
           WHEN f.status = 'PENDING' AND f.sender_id = ${currentUserId} THEN 'REQUEST_SENT'
@@ -171,9 +179,47 @@ export class FriendsService {
       items: getRows(result).map((row) => ({
         id: row.id,
         username: row.username,
+        avatarUrl: row.avatar_url,
         friendshipStatus: row.friendship_status,
       })),
       meta: createPaginationMeta(pagination.page, pagination.limit, totalCount),
+    };
+  }
+
+  async getFriendProfile(currentUserId: string, friendUserId: string) {
+    const result = await this.db.db.execute(sql`
+      SELECT
+        u.id,
+        u.username,
+        u.bio,
+        u.avatar_url,
+        u.height_cm
+      FROM friendships f
+      JOIN users u ON u.id = CASE
+        WHEN f.sender_id = ${currentUserId} THEN f.receiver_id
+        ELSE f.sender_id
+      END
+      WHERE (f.sender_id = ${currentUserId} OR f.receiver_id = ${currentUserId})
+      AND f.status = ${FriendshipStatus.ACCEPTED}
+      AND u.id = ${friendUserId}
+      LIMIT 1
+    `);
+    const friend = getRows(result)[0];
+    if (!friend) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
+
+    const [weightHistory, recentWorkouts] = await Promise.all([
+      this.getFriendWeightHistory(friendUserId),
+      this.getFriendRecentWorkouts(friendUserId),
+    ]);
+
+    return {
+      id: friend.id,
+      username: friend.username,
+      bio: friend.bio,
+      avatarUrl: friend.avatar_url,
+      heightCm: friend.height_cm,
+      weightHistory,
+      recentWorkouts,
     };
   }
 
@@ -292,6 +338,49 @@ export class FriendsService {
     await this.db.db.delete(friendships).where(eq(friendships.id, existing.id));
   }
 
+  private async getFriendWeightHistory(friendUserId: string) {
+    const rows = await this.db.db
+      .select()
+      .from(userWeights)
+      .where(eq(userWeights.userId, friendUserId))
+      .orderBy(sql`${userWeights.date} DESC`);
+    return rows.map((row) => ({
+      id: row.id,
+      date: row.date,
+      weight: Number(row.weight),
+    }));
+  }
+
+  private async getFriendRecentWorkouts(friendUserId: string) {
+    const result = await this.db.db.execute(sql`
+      SELECT
+        w.id,
+        w.name,
+        w.status,
+        w.started_at,
+        w.completed_at,
+        COUNT(DISTINCT wb.id)::int AS blocks_count
+      FROM workouts w
+      JOIN workout_participants wp
+        ON wp.workout_id = w.id
+        AND wp.user_id = ${friendUserId}
+      LEFT JOIN workout_blocks wb ON wb.workout_id = w.id
+      WHERE w.status <> ${WorkoutStatus.REMOVED}
+      GROUP BY w.id
+      ORDER BY COALESCE(w.completed_at, w.started_at, w.created_at) DESC
+      LIMIT 3
+    `);
+
+    return getRows(result).map((row) => ({
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      startedAt: row.started_at,
+      completedAt: row.completed_at,
+      blocksCount: Number(row.blocks_count ?? 0),
+    }));
+  }
+
   private async findRequest(id: string) {
     const rows = await this.db.db
       .select()
@@ -339,6 +428,7 @@ function toUserPreview(row: any): UserPreview {
   return {
     id: row.user_id,
     username: row.username,
+    avatarUrl: row.avatar_url,
   };
 }
 
@@ -357,6 +447,7 @@ function toRequestResponse(friendship: FriendshipRecord, user: UserPreview) {
     user: {
       id: user.id,
       username: user.username,
+      avatarUrl: user.avatarUrl,
     },
     createdAt: friendship.createdAt,
   };

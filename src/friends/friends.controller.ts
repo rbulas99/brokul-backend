@@ -35,6 +35,7 @@ import { SendFriendRequestDto } from "./dto/send-friend-request.dto";
 import { FriendsService } from "./friends.service";
 import {
   FriendPreviewDto,
+  FriendProfileResponseDto,
   PendingFriendRequestResponseDto,
   SearchFriendResponseDto,
   SendFriendRequestResponseDto,
@@ -122,6 +123,14 @@ export class FriendsController {
     const result = await this.friends.search(req.user.id, query);
     setPaginationHeaders(res, result.meta);
     return result.items;
+  }
+
+  @ApiOperation({ summary: "Get accepted friend profile" })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiOkResponse({ type: FriendProfileResponseDto })
+  @Get(":id")
+  async getFriend(@Req() req: any, @Param("id") id: string) {
+    return this.friends.getFriendProfile(req.user.id, id);
   }
 
   @ApiOperation({ summary: "Send a friend request" })

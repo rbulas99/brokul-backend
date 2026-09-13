@@ -129,7 +129,7 @@ export class AuthService {
       .insert(authSessions)
       .values({ userId: user.id, refreshTokenHash: refreshHash, expiresAt })
       .execute();
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, user: this.toSessionUser(user) };
   }
 
   async refresh(oldRefreshToken: string) {
@@ -188,6 +188,19 @@ export class AuthService {
   async me(userId: string) {
     const user = await this.users.findById(userId);
     if (!user) throw new AppException(ErrorCode.NOT_FOUND, 404);
+    return this.toSessionUser(user);
+  }
+
+  private toSessionUser(user: {
+    id: string;
+    username: string;
+    email: string;
+    emailVerified: boolean;
+    isAdmin: boolean;
+    bio: string | null;
+    avatarUrl: string | null;
+    createdAt: Date;
+  }) {
     return {
       id: user.id,
       username: user.username,

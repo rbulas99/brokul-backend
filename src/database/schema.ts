@@ -6,6 +6,10 @@ import {
   boolean as booleanCol,
   varchar,
   index,
+  integer,
+  uniqueIndex,
+  numeric,
+  date,
 } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
@@ -19,9 +23,34 @@ export const users = pgTable("users", {
   isAdmin: booleanCol("is_admin").default(false).notNull(),
   bio: text("bio"),
   avatarUrl: text("avatar_url"),
+  heightCm: integer("height_cm"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+export const userWeights = pgTable(
+  "user_weights",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    weight: numeric("weight", { precision: 5, scale: 2 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    userDateUniqueIdx: uniqueIndex("user_weights_user_date_idx").on(
+      table.userId,
+      table.date,
+    ),
+    userDateIdx: index("user_weights_user_date_order_idx").on(
+      table.userId,
+      table.date,
+    ),
+  }),
+);
 
 export const emailVerificationTokens = pgTable("email_verification_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -86,5 +115,172 @@ export const friendships = pgTable(
     senderIdIdx: index("friendships_sender_id_idx").on(table.senderId),
     receiverIdIdx: index("friendships_receiver_id_idx").on(table.receiverId),
     statusIdx: index("friendships_status_idx").on(table.status),
+  }),
+);
+
+export const workouts = pgTable(
+  "workouts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: varchar("name", { length: 120 }).notNull(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: varchar("status", { length: 16 }).notNull(),
+    startedAt: timestamp("started_at"),
+    completedAt: timestamp("completed_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    createdByIdx: index("workouts_created_by_idx").on(table.createdBy),
+    statusIdx: index("workouts_status_idx").on(table.status),
+    startedAtIdx: index("workouts_started_at_idx").on(table.startedAt),
+  }),
+);
+
+export const workoutParticipants = pgTable(
+  "workout_participants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workoutId: uuid("workout_id")
+      .notNull()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    joinedAt: timestamp("joined_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    workoutUserUniqueIdx: uniqueIndex("workout_participants_workout_user_idx").on(
+      table.workoutId,
+      table.userId,
+    ),
+    workoutIdIdx: index("workout_participants_workout_id_idx").on(
+      table.workoutId,
+    ),
+    userIdIdx: index("workout_participants_user_id_idx").on(table.userId),
+  }),
+);
+
+export const workoutBlocks = pgTable(
+  "workout_blocks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workoutId: uuid("workout_id")
+      .notNull()
+      .references(() => workouts.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    workoutPositionUniqueIdx: uniqueIndex("workout_blocks_workout_position_idx").on(
+      table.workoutId,
+      table.position,
+    ),
+    workoutIdIdx: index("workout_blocks_workout_id_idx").on(table.workoutId),
+  }),
+);
+
+export const workoutBlockExercises = pgTable(
+  "workout_block_exercises",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    blockId: uuid("block_id")
+      .notNull()
+      .references(() => workoutBlocks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    blockUserUniqueIdx: uniqueIndex("workout_block_exercises_block_user_idx").on(
+      table.blockId,
+      table.userId,
+    ),
+    blockIdIdx: index("workout_block_exercises_block_id_idx").on(table.blockId),
+    userIdIdx: index("workout_block_exercises_user_id_idx").on(table.userId),
+    exerciseIdIdx: index("workout_block_exercises_exercise_id_idx").on(
+      table.exerciseId,
+    ),
+  }),
+);
+
+export const workoutExerciseSets = pgTable(
+  "workout_exercise_sets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workoutBlockExerciseId: uuid("workout_block_exercise_id")
+      .notNull()
+      .references(() => workoutBlockExercises.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    reps: integer("reps"),
+    weight: numeric("weight", { precision: 7, scale: 2 }),
+    durationSeconds: integer("duration_seconds"),
+    isWarming: booleanCol("is_warming").default(false).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    assignmentPositionUniqueIdx: uniqueIndex(
+      "workout_exercise_sets_assignment_position_idx",
+    ).on(table.workoutBlockExerciseId, table.position),
+    assignmentIdIdx: index("workout_exercise_sets_assignment_id_idx").on(
+      table.workoutBlockExerciseId,
+    ),
+  }),
+);
+
+export const workoutTemplates = pgTable(
+  "workout_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 120 }).notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    userIdIdx: index("workout_templates_user_id_idx").on(table.userId),
+    userNameIdx: index("workout_templates_user_name_idx").on(
+      table.userId,
+      table.name,
+    ),
+  }),
+);
+
+export const workoutTemplateExercises = pgTable(
+  "workout_template_exercises",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    templateId: uuid("template_id")
+      .notNull()
+      .references(() => workoutTemplates.id, { onDelete: "cascade" }),
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "restrict" }),
+    position: integer("position").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    templatePositionUniqueIdx: uniqueIndex(
+      "workout_template_exercises_template_position_idx",
+    ).on(table.templateId, table.position),
+    templateIdIdx: index("workout_template_exercises_template_id_idx").on(
+      table.templateId,
+    ),
+    exerciseIdIdx: index("workout_template_exercises_exercise_id_idx").on(
+      table.exerciseId,
+    ),
   }),
 );

@@ -8,6 +8,7 @@ import {
 import { Request, Response } from "express";
 import { LanguageService } from "../i18n/language.service";
 import { AppException } from "./app.exception";
+import { ErrorCode } from "./error-codes";
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -31,9 +32,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const payload: any = exception.getResponse();
-      const code = payload?.code || "INTERNAL_ERROR";
+      const code = payload?.code || getDefaultErrorCode(status);
       const message = this.lang.t(code, lang);
-      return res.status(status).json({ error: { code, message } });
+      const body: any = { error: { code, message } };
+      if (code === ErrorCode.VALIDATION_ERROR && Array.isArray(payload?.message)) {
+        body.error.fields = payload.message;
+      }
+      return res.status(status).json(body);
     }
 
     // Fallback
@@ -43,4 +48,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       .status(HttpStatus.INTERNAL_SERVER_ERROR)
       .json({ error: { code: "INTERNAL_ERROR", message } });
   }
+}
+
+function getDefaultErrorCode(status: number) {
+  if (status === HttpStatus.BAD_REQUEST) return ErrorCode.VALIDATION_ERROR;
+  if (status === HttpStatus.NOT_FOUND) return ErrorCode.NOT_FOUND;
+  return ErrorCode.INTERNAL_ERROR;
 }

@@ -7,7 +7,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start:prod": "node dist/main.js",
     "db:generate": "drizzle-kit generate:pg --out migrations --schema src/database/schema.ts",
-    "db:migrate": "drizzle-kit push --preview-feature",
+    "db:migrate": "node scripts/migrate.js",
     "db:seed:exercises": "psql \"$DATABASE_URL\" -f scripts/seed-exercises.sql",
     "lint": "eslint \"src/**/*.{ts,js}\" --fix",
     "test": "jest",

@@ -22,6 +22,9 @@ export class ProfileResponseDto {
   @ApiProperty({ nullable: true, example: "/uploads/avatars/user-id.jpg" })
   avatarUrl: string | null;
 
+  @ApiProperty({ nullable: true, example: 182 })
+  heightCm: number | null;
+
   @ApiProperty({ format: "date-time" })
   createdAt: Date;
 

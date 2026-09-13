@@ -20,6 +20,8 @@ import { ResendVerificationDto } from "./dto/resend-verification.dto";
 import { RefreshDto } from "./dto/refresh.dto";
 import { JwtGuard } from "./jwt.guard";
 import { RateLimiterMemory } from "rate-limiter-flexible";
+import { AppException } from "../common/errors/app.exception";
+import { ErrorCode } from "../common/errors/error-codes";
 
 const limiter = new RateLimiterMemory({ points: 5, duration: 60 });
 
@@ -32,7 +34,7 @@ export class AuthController {
     try {
       await limiter.consume(key);
     } catch {
-      throw new Error("RATE_LIMIT_EXCEEDED");
+      throw new AppException(ErrorCode.RATE_LIMIT_EXCEEDED, 429);
     }
   }
 

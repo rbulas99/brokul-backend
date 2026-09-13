@@ -13,10 +13,26 @@ import {
   FriendshipStatus,
 } from "../src/friends/friendship-status";
 
-const userA = { id: "11111111-1111-4111-8111-111111111111", username: "adam" };
-const userB = { id: "22222222-2222-4222-8222-222222222222", username: "bartek" };
-const userC = { id: "33333333-3333-4333-8333-333333333333", username: "celina" };
-const userMat = { id: "44444444-4444-4444-8444-444444444444", username: "Mati" };
+const userA = {
+  id: "11111111-1111-4111-8111-111111111111",
+  username: "adam",
+  avatarUrl: null,
+};
+const userB = {
+  id: "22222222-2222-4222-8222-222222222222",
+  username: "bartek",
+  avatarUrl: "/uploads/avatars/bartek.png",
+};
+const userC = {
+  id: "33333333-3333-4333-8333-333333333333",
+  username: "celina",
+  avatarUrl: null,
+};
+const userMat = {
+  id: "44444444-4444-4444-8444-444444444444",
+  username: "Mati",
+  avatarUrl: null,
+};
 const now = new Date("2026-09-02T12:00:00.000Z");
 
 describe("Friends (e2e)", () => {
@@ -111,6 +127,35 @@ describe("Friends (e2e)", () => {
     expect(a.body).toEqual([userB]);
     expect(b.body).toEqual([userA]);
     expect(a.headers["x-total-count"]).toBe("1");
+  });
+
+  it("GET /friends/:id returns friend profile with weights and recent workouts", async () => {
+    const sent = await asA().post("/friends/requests").send({ userId: userB.id }).expect(201);
+    await asB().post(`/friends/requests/${sent.body.id}/accept`).expect(201);
+
+    const res = await asA().get(`/friends/${userB.id}`).expect(200);
+
+    expect(res.body).toMatchObject({
+      id: userB.id,
+      username: userB.username,
+      bio: "Trening siłowy i bieganie.",
+      avatarUrl: "/uploads/avatars/bartek.png",
+      heightCm: 181,
+      weightHistory: [
+        { id: "weight-2", date: "2026-09-02", weight: 81.8 },
+        { id: "weight-1", date: "2026-09-01", weight: 82.4 },
+      ],
+    });
+    expect(res.body.recentWorkouts).toHaveLength(3);
+    expect(res.body.recentWorkouts[0]).toMatchObject({
+      id: "workout-3",
+      name: "Pull",
+      blocksCount: 4,
+    });
+  });
+
+  it("GET /friends/:id rejects non-friend profile access", async () => {
+    await asA().get(`/friends/${userB.id}`).expect(404);
   });
 
   it("only receiver can accept pending request", async () => {
@@ -267,6 +312,19 @@ function createFriendsServiceMock() {
         },
       };
     },
+    getFriendProfile: async (currentUserId: string, friendUserId: string) => {
+      const row = rows.find(
+        (item) =>
+          item.status === FriendshipStatus.ACCEPTED &&
+          pairMatches(item, currentUserId, friendUserId),
+      );
+      if (!row) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
+      return {
+        ...friendProfile(friendUserId),
+        weightHistory: friendWeightHistory(friendUserId),
+        recentWorkouts: friendRecentWorkouts(friendUserId),
+      };
+    },
     sendRequest: async (currentUserId: string, targetUserId: string) => {
       if (currentUserId === targetUserId) {
         throw new AppException(ErrorCode.FRIEND_REQUEST_SELF, 400);
@@ -352,6 +410,52 @@ function requestResponse(row: any, user: any) {
 
 function preview(userId: string) {
   return users.find((user) => user.id === userId);
+}
+
+function friendProfile(userId: string) {
+  const user = preview(userId);
+  if (!user) throw new AppException(ErrorCode.USER_NOT_FOUND, 404);
+  if (userId === userB.id) {
+    return {
+      ...user,
+      bio: "Trening siłowy i bieganie.",
+      heightCm: 181,
+    };
+  }
+  return {
+    ...user,
+    bio: null,
+    avatarUrl: null,
+    heightCm: null,
+  };
+}
+
+function friendWeightHistory(userId: string) {
+  if (userId !== userB.id) return [];
+  return [
+    { id: "weight-2", date: "2026-09-02", weight: 81.8 },
+    { id: "weight-1", date: "2026-09-01", weight: 82.4 },
+  ];
+}
+
+function friendRecentWorkouts(userId: string) {
+  if (userId !== userB.id) return [];
+  return [
+    recentWorkout("workout-3", "Pull", 4),
+    recentWorkout("workout-2", "Push", 5),
+    recentWorkout("workout-1", "Legs", 3),
+  ];
+}
+
+function recentWorkout(id: string, name: string, blocksCount: number) {
+  return {
+    id,
+    name,
+    status: "COMPLETED",
+    startedAt: now,
+    completedAt: now,
+    blocksCount,
+  };
 }
 
 function includesUser(row: any, userId: string) {
