@@ -30,17 +30,7 @@ describe("Workouts (e2e)", () => {
   let tokenPiotr: string;
   const service = createWorkoutsServiceMock();
   const websocket = {
-    emitWorkoutStarted: jest.fn(),
-    emitWorkoutBlockAdded: jest.fn(),
-    emitWorkoutExerciseChanged: jest.fn(),
-    emitWorkoutBlockRemoved: jest.fn(),
-    emitWorkoutSetAdded: jest.fn(),
-    emitWorkoutSetUpdated: jest.fn(),
-    emitWorkoutSetRemoved: jest.fn(),
-    emitWorkoutBlocksReordered: jest.fn(),
-    emitWorkoutParticipantLeft: jest.fn(),
-    emitWorkoutDiscarded: jest.fn(),
-    emitWorkoutCompleted: jest.fn(),
+    emitWorkoutUpdated: jest.fn(),
   };
 
   beforeAll(async () => {
@@ -101,12 +91,13 @@ describe("Workouts (e2e)", () => {
       .send(createPayload([kuba.id, adam.id]))
       .expect(201);
     expect(res.body.participants).toEqual([mati, kuba, adam]);
-    expect(websocket.emitWorkoutStarted).toHaveBeenCalledWith(
+    expect(websocket.emitWorkoutUpdated).toHaveBeenCalledWith(
+      res.body.id,
       expect.objectContaining({
         id: res.body.id,
         participants: [mati, kuba, adam],
       }),
-      mati.id,
+      [mati.id, kuba.id, adam.id],
     );
   });
 
@@ -175,8 +166,8 @@ describe("Workouts (e2e)", () => {
       .post(`/workouts/${workout.id}/exercises`)
       .send({ exerciseId: bench.id })
       .expect(201);
-    expect(first.body.position).toBe(1);
-    expect(first.body.exercises.map((item: any) => item.exercise.id)).toEqual([
+    expect(first.body.blocks[0].position).toBe(1);
+    expect(first.body.blocks[0].exercises.map((item: any) => item.exercise.id)).toEqual([
       bench.id,
       bench.id,
       bench.id,
@@ -186,7 +177,16 @@ describe("Workouts (e2e)", () => {
       .post(`/workouts/${workout.id}/exercises`)
       .send({ exerciseId: squat.id })
       .expect(201);
-    expect(second.body.position).toBe(2);
+    expect(second.body.blocks[1].position).toBe(2);
+    expect(second.body.id).toBe(workout.id);
+    expect(second.body.blocks).toHaveLength(2);
+    expect(second.body.blocks[0]).toEqual(first.body.blocks[0]);
+    expect(second.body.participants).toEqual([mati, kuba, adam]);
+    expect(websocket.emitWorkoutUpdated).toHaveBeenLastCalledWith(
+      workout.id,
+      expect.objectContaining({ id: workout.id, blocks: second.body.blocks }),
+      [],
+    );
   });
 
   it("changes only current participant assignment inside a block", async () => {
@@ -196,10 +196,19 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: bench.id })
       .expect(201);
 
-    await asKuba()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/exercise`)
+    const changed = await asKuba()
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/exercise`)
       .send({ exerciseId: dumbbell.id })
       .expect(200);
+
+    expect(changed.body.id).toBe(workout.id);
+    expect(changed.body.blocks[0].exercises).toHaveLength(3);
+    expect(
+      changed.body.blocks[0].exercises.find((item: any) => item.user.id === kuba.id).exercise.id,
+    ).toBe(dumbbell.id);
+    expect(
+      changed.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).exercise.id,
+    ).toBe(bench.id);
 
     const full = await asMati().get(`/workouts/${workout.id}`).expect(200);
     const assignments = full.body.blocks[0].exercises;
@@ -219,10 +228,10 @@ describe("Workouts (e2e)", () => {
       .expect(201);
 
     const set = await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 82.5 })
       .expect(201);
-    expect(set.body).toMatchObject({
+    expect(set.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).sets[0]).toMatchObject({
       position: 1,
       reps: 8,
       weight: 82.5,
@@ -231,7 +240,7 @@ describe("Workouts (e2e)", () => {
     });
 
     const singleBlock = await asMati()
-      .get(`/workouts/${workout.id}/blocks/${block.body.id}`)
+      .get(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}`)
       .expect(200);
     expect(
       singleBlock.body.exercises.find((item: any) => item.user.id === mati.id).sets,
@@ -251,7 +260,7 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: bench.id })
       .expect(201);
     await asMati()
-      .post(`/workouts/${previousWorkout.body.id}/blocks/${previousBlock.body.id}/sets`)
+      .post(`/workouts/${previousWorkout.body.id}/blocks/${previousBlock.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 82.5, isWarming: true })
       .expect(201);
     await asMati().post(`/workouts/${previousWorkout.body.id}/complete`).expect(201);
@@ -262,7 +271,7 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: bench.id })
       .expect(201);
 
-    const assignment = currentBlock.body.exercises.find(
+    const assignment = currentBlock.body.blocks[0].exercises.find(
       (item: any) => item.user.id === mati.id,
     );
     expect(assignment.sets).toEqual([]);
@@ -281,7 +290,7 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: bench.id })
       .expect(201);
 
-    const assignment = currentBlock.body.exercises.find(
+    const assignment = currentBlock.body.blocks[0].exercises.find(
       (item: any) => item.user.id === mati.id,
     );
     expect(assignment.previousSets).toEqual([]);
@@ -294,11 +303,11 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: pullup.id })
       .expect(201);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${bodyweightBlock.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${bodyweightBlock.body.blocks[0].id}/sets`)
       .send({ reps: 10 })
       .expect(201);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${bodyweightBlock.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${bodyweightBlock.body.blocks[0].id}/sets`)
       .send({ reps: 10, weight: 5 })
       .expect(400);
 
@@ -307,11 +316,11 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: run.id })
       .expect(201);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${cardioBlock.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${cardioBlock.body.blocks[1].id}/sets`)
       .send({ durationSeconds: 120 })
       .expect(201);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${cardioBlock.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${cardioBlock.body.blocks[1].id}/sets`)
       .send({ reps: 12 })
       .expect(400);
   });
@@ -324,24 +333,24 @@ describe("Workouts (e2e)", () => {
       .expect(201);
 
     const first = await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 80, isWarming: true })
       .expect(201);
-    expect(first.body.isWarming).toBe(true);
+    expect(first.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).sets[0].isWarming).toBe(true);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 7, weight: 82.5 })
       .expect(201);
     const third = await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 6, weight: 85 })
       .expect(201);
 
     const updated = await asMati()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/sets/${third.body.id}`)
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets/${third.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).sets[2].id}`)
       .send({ reps: 5, isWarming: true })
       .expect(200);
-    expect(updated.body).toMatchObject({
+    expect(updated.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).sets[2]).toMatchObject({
       position: 3,
       reps: 5,
       weight: 85,
@@ -349,10 +358,10 @@ describe("Workouts (e2e)", () => {
     });
 
     await asMati()
-      .delete(`/workouts/${workout.id}/blocks/${block.body.id}/sets/${first.body.id}`)
-      .expect(204);
+      .delete(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets/${first.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).sets[0].id}`)
+      .expect(200);
     const singleBlock = await asMati()
-      .get(`/workouts/${workout.id}/blocks/${block.body.id}`)
+      .get(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}`)
       .expect(200);
     expect(
       singleBlock.body.exercises
@@ -368,12 +377,12 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: bench.id })
       .expect(201);
     const set = await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 80 })
       .expect(201);
 
     await asKuba()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/sets/${set.body.id}`)
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets/${set.body.blocks[0].exercises.find((item: any) => item.user.id === mati.id).sets[0].id}`)
       .send({ reps: 9 })
       .expect(403);
   });
@@ -386,15 +395,15 @@ describe("Workouts (e2e)", () => {
       .expect(201);
 
     await asMati()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/exercise`)
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/exercise`)
       .send({ exerciseId: dumbbell.id })
       .expect(200);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 80 })
       .expect(201);
     await asMati()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/exercise`)
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/exercise`)
       .send({ exerciseId: squat.id })
       .expect(400);
   });
@@ -411,8 +420,8 @@ describe("Workouts (e2e)", () => {
       .expect(201);
 
     await asKuba()
-      .delete(`/workouts/${workout.id}/blocks/${first.body.id}`)
-      .expect(204);
+      .delete(`/workouts/${workout.id}/blocks/${first.body.blocks[0].id}`)
+      .expect(200);
 
     const full = await asMati().get(`/workouts/${workout.id}`).expect(200);
     expect(full.body.blocks).toHaveLength(1);
@@ -436,15 +445,15 @@ describe("Workouts (e2e)", () => {
       .expect(201);
 
     const moved = await asKuba()
-      .patch(`/workouts/${workout.id}/blocks/${third.body.id}/position`)
+      .patch(`/workouts/${workout.id}/blocks/${third.body.blocks[2].id}/position`)
       .send({ position: 1 })
       .expect(200);
 
-    expect(moved.body.map((block: any) => block.position)).toEqual([1, 2, 3]);
-    expect(moved.body[0].id).toBe(third.body.id);
+    expect(moved.body.blocks.map((block: any) => block.position)).toEqual([1, 2, 3]);
+    expect(moved.body.blocks[0].id).toBe(third.body.blocks[2].id);
 
     await asMati()
-      .patch(`/workouts/${workout.id}/blocks/${third.body.id}/position`)
+      .patch(`/workouts/${workout.id}/blocks/${third.body.blocks[2].id}/position`)
       .send({ position: 4 })
       .expect(400);
   });
@@ -460,7 +469,7 @@ describe("Workouts (e2e)", () => {
       .post(`/workouts/${workout.id}/exercises`)
       .send({ exerciseId: bench.id })
       .expect(201);
-    await asPiotr().delete(`/workouts/${workout.id}/blocks/${block.body.id}`).expect(403);
+    await asPiotr().delete(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}`).expect(403);
   });
 
   it("completes workout and blocks further edits", async () => {
@@ -478,16 +487,16 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: squat.id })
       .expect(400);
     await asKuba()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/exercise`)
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/exercise`)
       .send({ exerciseId: dumbbell.id })
       .expect(400);
     await asKuba()
-      .patch(`/workouts/${workout.id}/blocks/${block.body.id}/position`)
+      .patch(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/position`)
       .send({ position: 1 })
       .expect(400);
-    await asKuba().delete(`/workouts/${workout.id}/blocks/${block.body.id}`).expect(400);
+    await asKuba().delete(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}`).expect(400);
     await asMati()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 80 })
       .expect(400);
   });
@@ -505,7 +514,7 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: bench.id })
       .expect(201);
     await asKuba()
-      .post(`/workouts/${workout.id}/blocks/${block.body.id}/sets`)
+      .post(`/workouts/${workout.id}/blocks/${block.body.blocks[0].id}/sets`)
       .send({ reps: 8, weight: 80 })
       .expect(201);
 
@@ -537,7 +546,7 @@ describe("Workouts (e2e)", () => {
       .send({ exerciseId: removedExercise.id })
       .expect(400);
     const full = await asMati().get(`/workouts/${workout.id}`).expect(200);
-    expect(full.body.blocks.find((item: any) => item.id === block.body.id)).toBeTruthy();
+    expect(full.body.blocks.find((item: any) => item.id === block.body.blocks[0].id)).toBeTruthy();
   });
 
   it("lists workouts with pagination headers and no blocks payload", async () => {
@@ -549,7 +558,7 @@ describe("Workouts (e2e)", () => {
     expect(res.headers["x-total-count"]).toBe("1");
   });
 
-  it("gateway joins participants, rejects strangers and emits events", async () => {
+  it("gateway joins participants and emits full workout updates", async () => {
     const emitted: any[] = [];
     const joined: string[] = [];
     const gateway = new WebsocketGateway({
@@ -576,31 +585,19 @@ describe("Workouts (e2e)", () => {
       } as any,
       { workoutId: "workout-id" },
     );
-    gateway.emitWorkoutBlockAdded("workout-id", { id: "block-id" });
-    gateway.emitWorkoutExerciseChanged("workout-id", "block-id", mati.id, bench);
-    gateway.emitWorkoutBlockRemoved("workout-id", "block-id");
-    gateway.emitWorkoutSetAdded("workout-id", "block-id", mati.id, { id: "set-id" });
-    gateway.emitWorkoutSetUpdated("workout-id", "block-id", mati.id, { id: "set-id" });
-    gateway.emitWorkoutSetRemoved("workout-id", "block-id", mati.id, "set-id", []);
-    gateway.emitWorkoutBlocksReordered("workout-id", [{ id: "block-id" }]);
-    gateway.emitWorkoutParticipantLeft("workout-id", mati.id);
-    gateway.emitWorkoutDiscarded("workout-id");
-    gateway.emitWorkoutCompleted("workout-id", now);
+    const workout = { id: "workout-id", blocks: [] };
+    gateway.emitWorkoutUpdated("workout-id", workout, [mati.id, kuba.id]);
 
     expect(joined).toEqual(["workout:workout-id"]);
     expect(emitted.map((item) => item.event)).toEqual([
       "workout:joined",
-      "workout:block-added",
-      "workout:exercise-changed",
-      "workout:block-removed",
-      "workout:set-added",
-      "workout:set-updated",
-      "workout:set-removed",
-      "workout:blocks-reordered",
-      "workout:participant-left",
-      "workout:discarded",
-      "workout:completed",
+      "workout:updated",
     ]);
+    expect(emitted[1]).toEqual({
+      room: ["workout:workout-id", `user:${mati.id}`, `user:${kuba.id}`],
+      event: "workout:updated",
+      payload: { workoutId: "workout-id", workout },
+    });
   });
 
   it("gateway returns active workout and joins its room", async () => {
@@ -625,7 +622,7 @@ describe("Workouts (e2e)", () => {
     ]);
   });
 
-  it("gateway notifies other participants when workout starts", async () => {
+  it("gateway notifies participants when workout starts", async () => {
     const emitted: any[] = [];
     const gateway = new WebsocketGateway({ db: {} } as any);
     const workout = {
@@ -633,23 +630,27 @@ describe("Workouts (e2e)", () => {
       participants: [mati, kuba, adam],
     };
     gateway.server = {
-      to: (room: string) => ({
+      to: (room: string | string[]) => ({
         emit: (event: string, payload: any) => emitted.push({ room, event, payload }),
       }),
     } as any;
 
-    gateway.emitWorkoutStarted(workout, mati.id);
+    gateway.emitWorkoutUpdated(
+      workout.id,
+      workout,
+      workout.participants.map((participant) => participant.id),
+    );
 
     expect(emitted).toEqual([
       {
-        room: `user:${kuba.id}`,
-        event: "workout:started",
-        payload: { workout },
-      },
-      {
-        room: `user:${adam.id}`,
-        event: "workout:started",
-        payload: { workout },
+        room: [
+          "workout:workout-id",
+          `user:${mati.id}`,
+          `user:${kuba.id}`,
+          `user:${adam.id}`,
+        ],
+        event: "workout:updated",
+        payload: { workoutId: "workout-id", workout },
       },
     ]);
   });
@@ -671,73 +672,14 @@ describe("Workouts (e2e)", () => {
     expect(joined).toEqual([`user:${kuba.id}`]);
   });
 
-  it("gateway notifies other participants when workout is discarded", async () => {
-    const emitted: any[] = [];
-    const gateway = new WebsocketGateway({ db: {} } as any);
-    gateway.server = {
-      to: (room: string | string[]) => ({
-        emit: (event: string, payload: any) => emitted.push({ room, event, payload }),
-      }),
-    } as any;
-
-    gateway.emitWorkoutDiscarded("workout-id", [mati, kuba, adam], mati.id);
-
-    expect(emitted).toEqual([
-      {
-        room: ["workout:workout-id", `user:${kuba.id}`, `user:${adam.id}`],
-        event: "workout:discarded",
-        payload: { workoutId: "workout-id" },
-      },
-    ]);
-  });
-
-  it("gateway notifies other participants when participant leaves workout", async () => {
-    const emitted: any[] = [];
-    const gateway = new WebsocketGateway({ db: {} } as any);
-    gateway.server = {
-      to: (room: string | string[]) => ({
-        emit: (event: string, payload: any) => emitted.push({ room, event, payload }),
-      }),
-    } as any;
-
-    gateway.emitWorkoutParticipantLeft("workout-id", kuba.id, [mati, kuba, adam], kuba.id);
-
-    expect(emitted).toEqual([
-      {
-        room: ["workout:workout-id", `user:${mati.id}`, `user:${adam.id}`],
-        event: "workout:participant-left",
-        payload: { workoutId: "workout-id", userId: kuba.id },
-      },
-    ]);
-  });
-
-  it("gateway notifies other participants when workout is completed", async () => {
-    const emitted: any[] = [];
-    const completedAt = new Date("2026-09-02T13:00:00.000Z");
-    const gateway = new WebsocketGateway({ db: {} } as any);
-    gateway.server = {
-      to: (room: string | string[]) => ({
-        emit: (event: string, payload: any) => emitted.push({ room, event, payload }),
-      }),
-    } as any;
-
-    gateway.emitWorkoutCompleted("workout-id", completedAt, [mati, kuba, adam], mati.id);
-
-    expect(emitted).toEqual([
-      {
-        room: ["workout:workout-id", `user:${kuba.id}`, `user:${adam.id}`],
-        event: "workout:completed",
-        payload: { workoutId: "workout-id", completedAt },
-      },
-    ]);
-  });
-
   it("gateway lets participant leave workout", async () => {
     const emitted: any[] = [];
     const left: string[] = [];
     const leave = jest.fn();
+    const updatedWorkout = { id: "workout-id", participants: [mati, adam] };
     const gateway = new WebsocketGateway({ db: {} } as any, {
       getById: async () => ({ participants: [mati, kuba, adam] }),
+      getSnapshot: async () => updatedWorkout,
       leave,
     } as any);
     gateway.server = {
@@ -759,9 +701,14 @@ describe("Workouts (e2e)", () => {
     expect(left).toEqual(["workout:workout-id"]);
     expect(emitted).toEqual([
       {
-        room: ["workout:workout-id", `user:${mati.id}`, `user:${adam.id}`],
-        event: "workout:participant-left",
-        payload: { workoutId: "workout-id", userId: kuba.id },
+        room: [
+          "workout:workout-id",
+          `user:${mati.id}`,
+          `user:${kuba.id}`,
+          `user:${adam.id}`,
+        ],
+        event: "workout:updated",
+        payload: { workoutId: "workout-id", workout: updatedWorkout },
       },
       {
         event: "workout:left-workout",
@@ -773,9 +720,15 @@ describe("Workouts (e2e)", () => {
   it("gateway completes workout", async () => {
     const emitted: any[] = [];
     const completedAt = new Date("2026-09-02T13:00:00.000Z");
+    const updatedWorkout = {
+      id: "workout-id",
+      status: WorkoutStatus.COMPLETED,
+      participants: [mati, kuba, adam],
+    };
     const complete = jest.fn(async () => ({ completedAt }));
     const gateway = new WebsocketGateway({ db: {} } as any, {
       getById: async () => ({ participants: [mati, kuba, adam] }),
+      getSnapshot: async () => updatedWorkout,
       complete,
     } as any);
     gateway.server = {
@@ -795,9 +748,14 @@ describe("Workouts (e2e)", () => {
     expect(complete).toHaveBeenCalledWith(mati.id, "workout-id");
     expect(emitted).toEqual([
       {
-        room: ["workout:workout-id", `user:${kuba.id}`, `user:${adam.id}`],
-        event: "workout:completed",
-        payload: { workoutId: "workout-id", completedAt },
+        room: [
+          "workout:workout-id",
+          `user:${mati.id}`,
+          `user:${kuba.id}`,
+          `user:${adam.id}`,
+        ],
+        event: "workout:updated",
+        payload: { workoutId: "workout-id", workout: updatedWorkout },
       },
       {
         event: "workout:complete-ok",
@@ -997,6 +955,8 @@ function createWorkoutsServiceMock() {
       ensureParticipant(workout, currentUserId);
       return workout;
     },
+    getSnapshot: async (workoutId: string) =>
+      rows.find((row) => row.id === workoutId && row.status !== WorkoutStatus.REMOVED) ?? null,
     addExerciseBlock: async (currentUserId: string, workoutId: string, exerciseId: string) => {
       if (removedExercises.has(exerciseId)) {
         throw new AppException(ErrorCode.WORKOUT_EXERCISE_NOT_AVAILABLE, 400);
@@ -1132,7 +1092,7 @@ function createWorkoutsServiceMock() {
         throw new AppException(ErrorCode.WORKOUT_EXERCISE_HAS_SETS, 400);
       }
       assignment.exercise = getExercise(exerciseId);
-      return assignment.exercise;
+      return block;
     },
     removeBlock: async (currentUserId: string, workoutId: string, blockId: string) => {
       const workout = findWorkout(rows, workoutId);

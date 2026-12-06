@@ -5,6 +5,7 @@ import {
   OnGatewayDisconnect,
   SubscribeMessage,
   MessageBody,
+  ConnectedSocket,
 } from "@nestjs/websockets";
 import { Server, Socket } from "socket.io";
 import { JwtService } from "@nestjs/jwt";
@@ -51,7 +52,7 @@ export class WebsocketGateway
   }
 
   @SubscribeMessage("ping")
-  onPing(client: Socket, payload: any) {
+  onPing(@ConnectedSocket() client: Socket, @MessageBody() payload: any) {
     if (!(client as any).user) {
       client.emit("error", { code: ErrorCode.AUTH_UNAUTHORIZED });
       return;
@@ -61,7 +62,7 @@ export class WebsocketGateway
 
   @SubscribeMessage("workout:join")
   async onWorkoutJoin(
-    client: Socket,
+    @ConnectedSocket() client: Socket,
     @MessageBody() payload: { workoutId?: string },
   ) {
     const userId = (client as any).user?.id;
@@ -84,7 +85,7 @@ export class WebsocketGateway
 
   @SubscribeMessage("workout:leave")
   async onWorkoutLeave(
-    client: Socket,
+    @ConnectedSocket() client: Socket,
     @MessageBody() payload: { workoutId?: string },
   ) {
     if (!payload?.workoutId) return;
@@ -93,7 +94,7 @@ export class WebsocketGateway
   }
 
   @SubscribeMessage("workout:active")
-  async onWorkoutActive(client: Socket) {
+  async onWorkoutActive(@ConnectedSocket() client: Socket) {
     const userId = (client as any).user?.id;
     if (!userId) {
       client.emit("error", { code: ErrorCode.AUTH_UNAUTHORIZED });
@@ -127,7 +128,7 @@ export class WebsocketGateway
 
   @SubscribeMessage("workout:leave-workout")
   async onWorkoutLeaveWorkout(
-    client: Socket,
+    @ConnectedSocket() client: Socket,
     @MessageBody() payload: { workoutId?: string },
   ) {
     const userId = (client as any).user?.id;
@@ -149,7 +150,12 @@ export class WebsocketGateway
     try {
       const workout = await this.workouts.getById(userId, workoutId);
       await this.workouts.leave(userId, workoutId);
-      this.emitWorkoutParticipantLeft(workoutId, userId, workout.participants, userId);
+      const updated = await this.workouts.getSnapshot(workoutId);
+      this.emitWorkoutUpdated(
+        workoutId,
+        updated,
+        workout.participants.map((participant: any) => participant.id),
+      );
       await client.leave(workoutRoom(workoutId));
       client.emit("workout:left-workout", { workoutId });
     } catch (err: any) {
@@ -159,7 +165,7 @@ export class WebsocketGateway
 
   @SubscribeMessage("workout:complete")
   async onWorkoutComplete(
-    client: Socket,
+    @ConnectedSocket() client: Socket,
     @MessageBody() payload: { workoutId?: string },
   ) {
     const userId = (client as any).user?.id;
@@ -181,11 +187,11 @@ export class WebsocketGateway
     try {
       const workout = await this.workouts.getById(userId, workoutId);
       const completed = await this.workouts.complete(userId, workoutId);
-      this.emitWorkoutCompleted(
+      const updated = await this.workouts.getSnapshot(workoutId);
+      this.emitWorkoutUpdated(
         workoutId,
-        completed.completedAt,
-        workout.participants,
-        userId,
+        updated,
+        workout.participants.map((participant: any) => participant.id),
       );
       client.emit("workout:complete-ok", {
         workoutId,
@@ -196,144 +202,18 @@ export class WebsocketGateway
     }
   }
 
-  emitWorkoutBlockAdded(workoutId: string, block: any) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:block-added", {
-      workoutId,
-      block,
-    });
-  }
-
-  emitWorkoutExerciseChanged(
+  emitWorkoutUpdated(
     workoutId: string,
-    blockId: string,
-    userId: string,
-    exercise: any,
+    workout: any | null,
+    participantIds: string[] = [],
   ) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:exercise-changed", {
-      workoutId,
-      blockId,
-      userId,
-      exercise,
-    });
-  }
+    if (!this.server) return;
 
-  emitWorkoutBlockRemoved(workoutId: string, blockId: string) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:block-removed", {
-      workoutId,
-      blockId,
-    });
-  }
-
-  emitWorkoutSetAdded(
-    workoutId: string,
-    blockId: string,
-    userId: string,
-    set: any,
-  ) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:set-added", {
-      workoutId,
-      blockId,
-      userId,
-      set,
-    });
-  }
-
-  emitWorkoutSetUpdated(
-    workoutId: string,
-    blockId: string,
-    userId: string,
-    set: any,
-  ) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:set-updated", {
-      workoutId,
-      blockId,
-      userId,
-      set,
-    });
-  }
-
-  emitWorkoutSetRemoved(
-    workoutId: string,
-    blockId: string,
-    userId: string,
-    setId: string,
-    sets: any[],
-  ) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:set-removed", {
-      workoutId,
-      blockId,
-      userId,
-      setId,
-      sets,
-    });
-  }
-
-  emitWorkoutBlocksReordered(workoutId: string, blocks: any[]) {
-    this.server?.to(workoutRoom(workoutId)).emit("workout:blocks-reordered", {
-      workoutId,
-      blocks,
-    });
-  }
-
-  emitWorkoutParticipantLeft(
-    workoutId: string,
-    userId: string,
-    participants: Array<{ id: string }> = [],
-    excludedUserId?: string,
-  ) {
-    const rooms = new Set([workoutRoom(workoutId)]);
-    for (const participant of participants) {
-      if (participant.id === excludedUserId) continue;
-      rooms.add(userRoom(participant.id));
-    }
-
-    this.server?.to(Array.from(rooms)).emit("workout:participant-left", {
-      workoutId,
-      userId,
-    });
-  }
-
-  emitWorkoutDiscarded(
-    workoutId: string,
-    participants: Array<{ id: string }> = [],
-    excludedUserId?: string,
-  ) {
-    const rooms = new Set([workoutRoom(workoutId)]);
-    for (const participant of participants) {
-      if (participant.id === excludedUserId) continue;
-      rooms.add(userRoom(participant.id));
-    }
-
-    this.server?.to(Array.from(rooms)).emit("workout:discarded", {
-      workoutId,
-    });
-  }
-
-  emitWorkoutCompleted(
-    workoutId: string,
-    completedAt: Date | null,
-    participants: Array<{ id: string }> = [],
-    excludedUserId?: string,
-  ) {
-    const rooms = new Set([workoutRoom(workoutId)]);
-    for (const participant of participants) {
-      if (participant.id === excludedUserId) continue;
-      rooms.add(userRoom(participant.id));
-    }
-
-    this.server?.to(Array.from(rooms)).emit("workout:completed", {
-      workoutId,
-      completedAt,
-    });
-  }
-
-  emitWorkoutStarted(workout: any, excludedUserId?: string) {
-    for (const participant of workout.participants ?? []) {
-      if (participant.id === excludedUserId) continue;
-      this.server?.to(userRoom(participant.id)).emit("workout:started", {
-        workout,
-      });
-    }
+    const rooms = [
+      workoutRoom(workoutId),
+      ...participantIds.map((participantId) => userRoom(participantId)),
+    ];
+    this.server.to(rooms).emit("workout:updated", { workoutId, workout });
   }
 
   private async isWorkoutParticipant(userId: string, workoutId: string) {

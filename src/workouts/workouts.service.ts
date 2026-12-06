@@ -156,6 +156,12 @@ export class WorkoutsService {
     return this.buildWorkoutResponse(workout);
   }
 
+  async getSnapshot(workoutId: string) {
+    const workout = await this.findWorkout(workoutId);
+    if (!workout || workout.status === WorkoutStatus.REMOVED) return null;
+    return this.buildWorkoutResponse(workout);
+  }
+
   async getActive(currentUserId: string) {
     const rows = await this.db.db
       .select({ id: workouts.id })
@@ -275,7 +281,7 @@ export class WorkoutsService {
       throw new AppException(ErrorCode.WORKOUT_BLOCK_EXERCISE_NOT_FOUND, 404);
     }
 
-    return this.getExercisePreview(exerciseId);
+    return this.getBlockResponse(workoutId, blockId);
   }
 
   async removeBlock(currentUserId: string, workoutId: string, blockId: string) {

@@ -39,9 +39,7 @@ import { WorkoutSetDto } from "./dto/workout-set.dto";
 import { WorkoutListItemResponseDto } from "./responses/workout-list-item.response";
 import {
   WorkoutBlockResponseDto,
-  WorkoutExercisePreviewDto,
   WorkoutResponseDto,
-  WorkoutSetResponseDto,
 } from "./responses/workout.response";
 import { WorkoutStatus } from "./workout-status";
 import { WorkoutsService } from "./workouts.service";
@@ -61,7 +59,11 @@ export class WorkoutsController {
   @Post()
   async create(@Req() req: any, @Body() dto: CreateWorkoutDto) {
     const workout = await this.workouts.create(req.user.id, dto);
-    this.websocket.emitWorkoutStarted(workout, req.user.id);
+    this.websocket.emitWorkoutUpdated(
+      workout.id,
+      workout,
+      workout.participants.map((participant: any) => participant.id),
+    );
     return workout;
   }
 
@@ -106,20 +108,19 @@ export class WorkoutsController {
 
   @ApiOperation({ summary: "Add a new workout round with exercise assignments" })
   @ApiParam({ name: "id", format: "uuid" })
-  @ApiCreatedResponse({ type: WorkoutBlockResponseDto })
+  @ApiCreatedResponse({ type: WorkoutResponseDto })
   @Post(":id/exercises")
   async addExercise(
     @Req() req: any,
     @Param("id") id: string,
     @Body() dto: AddWorkoutExerciseDto,
   ) {
-    const block = await this.workouts.addExerciseBlock(
+    await this.workouts.addExerciseBlock(
       req.user.id,
       id,
       dto.exerciseId,
     );
-    this.websocket.emitWorkoutBlockAdded(id, block);
-    return block;
+    return this.emitWorkoutUpdated(id);
   }
 
   @ApiOperation({ summary: "Get workout round details with participant sets" })
@@ -138,7 +139,7 @@ export class WorkoutsController {
   @ApiOperation({ summary: "Add current participant set to a workout round" })
   @ApiParam({ name: "workoutId", format: "uuid" })
   @ApiParam({ name: "blockId", format: "uuid" })
-  @ApiCreatedResponse({ type: WorkoutSetResponseDto })
+  @ApiCreatedResponse({ type: WorkoutResponseDto })
   @Post(":workoutId/blocks/:blockId/sets")
   async addSet(
     @Req() req: any,
@@ -146,16 +147,15 @@ export class WorkoutsController {
     @Param("blockId") blockId: string,
     @Body() dto: WorkoutSetDto,
   ) {
-    const set = await this.workouts.addSet(req.user.id, workoutId, blockId, dto);
-    this.websocket.emitWorkoutSetAdded(workoutId, blockId, req.user.id, set);
-    return set;
+    await this.workouts.addSet(req.user.id, workoutId, blockId, dto);
+    return this.emitWorkoutUpdated(workoutId);
   }
 
   @ApiOperation({ summary: "Update current participant workout set" })
   @ApiParam({ name: "workoutId", format: "uuid" })
   @ApiParam({ name: "blockId", format: "uuid" })
   @ApiParam({ name: "setId", format: "uuid" })
-  @ApiOkResponse({ type: WorkoutSetResponseDto })
+  @ApiOkResponse({ type: WorkoutResponseDto })
   @Patch(":workoutId/blocks/:blockId/sets/:setId")
   async updateSet(
     @Req() req: any,
@@ -164,23 +164,22 @@ export class WorkoutsController {
     @Param("setId") setId: string,
     @Body() dto: WorkoutSetDto,
   ) {
-    const set = await this.workouts.updateSet(
+    await this.workouts.updateSet(
       req.user.id,
       workoutId,
       blockId,
       setId,
       dto,
     );
-    this.websocket.emitWorkoutSetUpdated(workoutId, blockId, req.user.id, set);
-    return set;
+    return this.emitWorkoutUpdated(workoutId);
   }
 
   @ApiOperation({ summary: "Delete current participant workout set" })
   @ApiParam({ name: "workoutId", format: "uuid" })
   @ApiParam({ name: "blockId", format: "uuid" })
   @ApiParam({ name: "setId", format: "uuid" })
-  @ApiNoContentResponse({ description: "Workout set removed" })
-  @HttpCode(204)
+  @ApiOkResponse({ type: WorkoutResponseDto })
+  @HttpCode(200)
   @Delete(":workoutId/blocks/:blockId/sets/:setId")
   async deleteSet(
     @Req() req: any,
@@ -188,25 +187,19 @@ export class WorkoutsController {
     @Param("blockId") blockId: string,
     @Param("setId") setId: string,
   ) {
-    const sets = await this.workouts.deleteSet(
+    await this.workouts.deleteSet(
       req.user.id,
       workoutId,
       blockId,
       setId,
     );
-    this.websocket.emitWorkoutSetRemoved(
-      workoutId,
-      blockId,
-      req.user.id,
-      setId,
-      sets,
-    );
+    return this.emitWorkoutUpdated(workoutId);
   }
 
   @ApiOperation({ summary: "Move a workout round to another position" })
   @ApiParam({ name: "workoutId", format: "uuid" })
   @ApiParam({ name: "blockId", format: "uuid" })
-  @ApiOkResponse({ type: WorkoutBlockResponseDto, isArray: true })
+  @ApiOkResponse({ type: WorkoutResponseDto })
   @Patch(":workoutId/blocks/:blockId/position")
   async moveBlock(
     @Req() req: any,
@@ -214,20 +207,19 @@ export class WorkoutsController {
     @Param("blockId") blockId: string,
     @Body() dto: MoveWorkoutBlockDto,
   ) {
-    const blocks = await this.workouts.moveBlock(
+    await this.workouts.moveBlock(
       req.user.id,
       workoutId,
       blockId,
       dto.position,
     );
-    this.websocket.emitWorkoutBlocksReordered(workoutId, blocks);
-    return blocks;
+    return this.emitWorkoutUpdated(workoutId);
   }
 
   @ApiOperation({ summary: "Change current participant exercise in a block" })
   @ApiParam({ name: "workoutId", format: "uuid" })
   @ApiParam({ name: "blockId", format: "uuid" })
-  @ApiOkResponse({ type: WorkoutExercisePreviewDto })
+  @ApiOkResponse({ type: WorkoutResponseDto })
   @Patch(":workoutId/blocks/:blockId/exercise")
   async changeExercise(
     @Req() req: any,
@@ -235,26 +227,20 @@ export class WorkoutsController {
     @Param("blockId") blockId: string,
     @Body() dto: ChangeBlockExerciseDto,
   ) {
-    const exercise = await this.workouts.changeOwnBlockExercise(
+    await this.workouts.changeOwnBlockExercise(
       req.user.id,
       workoutId,
       blockId,
       dto.exerciseId,
     );
-    this.websocket.emitWorkoutExerciseChanged(
-      workoutId,
-      blockId,
-      req.user.id,
-      exercise,
-    );
-    return exercise;
+    return this.emitWorkoutUpdated(workoutId);
   }
 
   @ApiOperation({ summary: "Delete a workout round" })
   @ApiParam({ name: "workoutId", format: "uuid" })
   @ApiParam({ name: "blockId", format: "uuid" })
-  @ApiNoContentResponse({ description: "Workout block removed" })
-  @HttpCode(204)
+  @ApiOkResponse({ type: WorkoutResponseDto })
+  @HttpCode(200)
   @Delete(":workoutId/blocks/:blockId")
   async removeBlock(
     @Req() req: any,
@@ -262,7 +248,7 @@ export class WorkoutsController {
     @Param("blockId") blockId: string,
   ) {
     await this.workouts.removeBlock(req.user.id, workoutId, blockId);
-    this.websocket.emitWorkoutBlockRemoved(workoutId, blockId);
+    return this.emitWorkoutUpdated(workoutId);
   }
 
   @ApiOperation({ summary: "Leave an active collaborative workout" })
@@ -273,11 +259,9 @@ export class WorkoutsController {
   async leave(@Req() req: any, @Param("id") id: string) {
     const workout = await this.workouts.getById(req.user.id, id);
     await this.workouts.leave(req.user.id, id);
-    this.websocket.emitWorkoutParticipantLeft(
+    await this.emitWorkoutUpdated(
       id,
-      req.user.id,
-      workout.participants,
-      req.user.id,
+      workout.participants.map((participant: any) => participant.id),
     );
   }
 
@@ -289,7 +273,11 @@ export class WorkoutsController {
   async discard(@Req() req: any, @Param("id") id: string) {
     const workout = await this.workouts.getById(req.user.id, id);
     await this.workouts.discard(req.user.id, id);
-    this.websocket.emitWorkoutDiscarded(id, workout.participants, req.user.id);
+    this.websocket.emitWorkoutUpdated(
+      id,
+      null,
+      workout.participants.map((participant: any) => participant.id),
+    );
   }
 
   @ApiOperation({ summary: "Complete collaborative workout" })
@@ -298,14 +286,14 @@ export class WorkoutsController {
   @Post(":id/complete")
   async complete(@Req() req: any, @Param("id") id: string) {
     const workout = await this.workouts.getById(req.user.id, id);
-    const completed = await this.workouts.complete(req.user.id, id);
-    this.websocket.emitWorkoutCompleted(
+    await this.workouts.complete(req.user.id, id);
+    const completed = await this.workouts.getById(req.user.id, id);
+    this.websocket.emitWorkoutUpdated(
       id,
-      completed.completedAt,
-      workout.participants,
-      req.user.id,
+      completed,
+      workout.participants.map((participant: any) => participant.id),
     );
-    return this.workouts.getById(req.user.id, id);
+    return completed;
   }
 
   @ApiOperation({ summary: "Soft delete collaborative workout" })
@@ -314,6 +302,18 @@ export class WorkoutsController {
   @HttpCode(204)
   @Delete(":id")
   async remove(@Req() req: any, @Param("id") id: string) {
+    const workout = await this.workouts.getById(req.user.id, id);
     await this.workouts.remove(req.user.id, id);
+    this.websocket.emitWorkoutUpdated(
+      id,
+      null,
+      workout.participants.map((participant: any) => participant.id),
+    );
+  }
+
+  private async emitWorkoutUpdated(workoutId: string, participantIds: string[] = []) {
+    const workout = await this.workouts.getSnapshot(workoutId);
+    this.websocket.emitWorkoutUpdated(workoutId, workout, participantIds);
+    return workout;
   }
 }
