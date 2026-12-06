@@ -1,5 +1,7 @@
 node_modules
 dist
+.git
 .env
-.env.local
+.env.*
+uploads
 .DS_Store

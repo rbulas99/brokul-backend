@@ -13,6 +13,12 @@ docker compose up --build
 
 API: http://192.168.100.33:3000
 
+## Server deployment
+
+Set `DATABASE_URL` in the server's `.env` to a PostgreSQL address reachable from the API container. If PostgreSQL runs directly on the Docker host, use `host.docker.internal` and allow connections from Docker's network. If PostgreSQL runs in an existing container, use its service name and set `DOCKER_NETWORK` to the shared Docker network when invoking the script.
+
+Run `bash deploy.sh` on the server. It checks the database and applies migrations before replacing the API container, then checks `/health`.
+
 Key endpoints:
 - `POST /auth/register` — register (username + email + password)
 - `POST /auth/verify-email` — verify email via token

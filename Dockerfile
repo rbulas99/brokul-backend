@@ -18,9 +18,12 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
+COPY scripts/migrate.js ./scripts/migrate.js
+COPY migrations ./migrations
+RUN mkdir -p uploads/avatars && chown -R node:node uploads
 
 USER node
 
 EXPOSE 3000
 
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/src/main.js"]

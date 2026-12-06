@@ -1,5 +1,3 @@
-
-cat > setup-domain.sh <<'SCRIPT'
 #!/bin/bash
 set -euo pipefail
 
@@ -47,9 +45,8 @@ docker run -d \
 
 echo "🔍 Sprawdzanie API..."
 
-curl -sS -o /dev/null \
-    -w "HTTP %{http_code}\n" \
-    "http://127.0.0.1:$PORT" || true
+curl -sS "http://127.0.0.1:$PORT/health" || true
+echo ""
 
 echo "📜 Logi Caddy:"
 docker logs --tail 20 caddy
@@ -60,7 +57,3 @@ echo "🚀 CADDY URUCHOMIONY"
 echo "🌍 https://$DOMAIN"
 echo "🔒 SSL automatyczny i darmowy"
 echo "========================================"
-SCRIPT
-
-chmod +x setup-domain.sh
-./setup-domain.sh

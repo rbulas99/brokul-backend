@@ -1,4 +1,3 @@
-
 #!/bin/bash
 set -euo pipefail
 
@@ -7,88 +6,47 @@ cd "$(dirname "$0")"
 APP_NAME="moje-api"
 PORT=3000
 
-echo "🚀 Rozpoczynam deployment..."
-
-test -f package.json
-test -f package-lock.json
+if [ ! -f .env ] || ! grep -Eq '^DATABASE_URL=.+' .env; then
+    echo "Ustaw DATABASE_URL w pliku .env. Adres bazy musi być dostępny z kontenera API." >&2
+    exit 1
+fi
 
 systemctl enable --now docker
 
-echo "📦 Tworzenie Dockerfile..."
-
-cat > Dockerfile <<'EOF'
-FROM node:24-alpine AS builder
-WORKDIR /app
-
-COPY package*.json ./
-RUN npm ci
-
-COPY . .
-RUN npm run build
-
-FROM node:24-alpine AS production
-WORKDIR /app
-
-ENV NODE_ENV=production
-
-COPY package*.json ./
-RUN npm ci --omit=dev
-
-COPY --from=builder /app/dist ./dist
-
-USER node
-
-EXPOSE 3000
-
-CMD ["node", "dist/main.js"]
-EOF
-
-cat > .dockerignore <<'EOF'
-node_modules
-dist
-.git
-.env
-.env.*
-npm-debug.log
-EOF
-
-echo "🔨 Budowanie obrazu..."
 docker build -t "$APP_NAME" .
 
-ENV_ARGS=()
-
-if [ -f .env ]; then
-    ENV_ARGS+=(--env-file .env)
+docker_args=(--env-file .env --add-host host.docker.internal:host-gateway)
+if [ -n "${DOCKER_NETWORK:-}" ]; then
+    docker_args+=(--network "$DOCKER_NETWORK")
 fi
 
-echo "🛑 Usuwanie starego kontenera..."
+echo "Sprawdzanie połączenia z bazą i wykonywanie migracji..."
+docker run --rm "${docker_args[@]}" "$APP_NAME" node scripts/migrate.js
 
 if docker container inspect "$APP_NAME" >/dev/null 2>&1; then
     docker rm -f "$APP_NAME"
 fi
 
-echo "🚀 Uruchamianie API..."
-
 docker run -d \
     --name "$APP_NAME" \
     --restart unless-stopped \
-    "${ENV_ARGS[@]}" \
-    -p "127.0.0.1:$PORT:3000" \
+    "${docker_args[@]}" \
+    -e "PORT=$PORT" \
+    -p "127.0.0.1:$PORT:$PORT" \
     "$APP_NAME"
 
-sleep 3
+for attempt in {1..15}; do
+    if health=$(curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" 2>/dev/null) &&
+        [ "$health" = '{"status":"ok"}' ]; then
+        echo "API działa i łączy się z PostgreSQL."
+        if [ "$(docker inspect -f '{{.State.Running}}' caddy 2>/dev/null)" != true ]; then
+            bash setup-domain.sh
+        fi
+        exit 0
+    fi
+    sleep 1
+done
 
-echo "📋 Status kontenera:"
-docker ps -a --filter "name=$APP_NAME"
-
-echo "📜 Logi:"
 docker logs --tail 30 "$APP_NAME"
-
-echo "🔍 Test API:"
-if curl -sS -o /dev/null -w "HTTP %{http_code}\n" \
-    "http://127.0.0.1:$PORT"; then
-    echo "✅ API odpowiada!"
-else
-    echo "❌ API nie odpowiada. Sprawdź logi."
-    exit 1
-fi
+echo "Test /health nie potwierdził działania API i PostgreSQL." >&2
+exit 1
