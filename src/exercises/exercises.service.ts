@@ -83,6 +83,7 @@ export class ExercisesService {
         AND wbe.exercise_id = ${exerciseId}
       JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
       WHERE w.status = ${WorkoutStatus.COMPLETED}
+      AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
       ORDER BY w.completed_at DESC NULLS LAST,
         w.started_at DESC NULLS LAST,
         w.created_at DESC
@@ -103,6 +104,7 @@ export class ExercisesService {
         AND wbe.exercise_id = ${exerciseId}
       JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
       WHERE w.status = ${WorkoutStatus.COMPLETED}
+      AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
     `);
 
     const items = await Promise.all(
@@ -318,6 +320,7 @@ export class ExercisesService {
         AND wbe.exercise_id = ${exerciseId}
       JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
       WHERE wb.workout_id = ${workoutId}
+      AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
       ORDER BY wb.position ASC, wes.position ASC
     `);
 

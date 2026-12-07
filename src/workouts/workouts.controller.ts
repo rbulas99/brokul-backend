@@ -106,7 +106,7 @@ export class WorkoutsController {
     return this.workouts.getById(req.user.id, id);
   }
 
-  @ApiOperation({ summary: "Add a new workout round with exercise assignments" })
+  @ApiOperation({ summary: "Add a workout round with empty sets for each participant" })
   @ApiParam({ name: "id", format: "uuid" })
   @ApiCreatedResponse({ type: WorkoutResponseDto })
   @Post(":id/exercises")
@@ -119,6 +119,7 @@ export class WorkoutsController {
       req.user.id,
       id,
       dto.exerciseId,
+      dto.setsCount,
     );
     return this.emitWorkoutUpdated(id);
   }
@@ -311,9 +312,13 @@ export class WorkoutsController {
     );
   }
 
-  private async emitWorkoutUpdated(workoutId: string, participantIds: string[] = []) {
+  private async emitWorkoutUpdated(workoutId: string, participantIds?: string[]) {
     const workout = await this.workouts.getSnapshot(workoutId);
-    this.websocket.emitWorkoutUpdated(workoutId, workout, participantIds);
+    this.websocket.emitWorkoutUpdated(
+      workoutId,
+      workout,
+      participantIds ?? workout?.participants.map((participant) => participant.id) ?? [],
+    );
     return workout;
   }
 }

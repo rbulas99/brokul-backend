@@ -30,6 +30,7 @@ type WorkoutRecord = typeof workouts.$inferSelect;
 type WorkoutBlockRecord = typeof workoutBlocks.$inferSelect;
 type WorkoutExerciseRecord = typeof exercises.$inferSelect;
 type WorkoutSetRecord = typeof workoutExerciseSets.$inferSelect;
+type WorkoutTransaction = Parameters<Parameters<DatabaseService["db"]["transaction"]>[0]>[0];
 
 @Injectable()
 export class WorkoutsService {
@@ -180,7 +181,12 @@ export class WorkoutsService {
     return this.getById(currentUserId, workoutId);
   }
 
-  async addExerciseBlock(currentUserId: string, workoutId: string, exerciseId: string) {
+  async addExerciseBlock(
+    currentUserId: string,
+    workoutId: string,
+    exerciseId: string,
+    setsCount: number,
+  ) {
     await this.ensureExerciseAvailable(exerciseId);
 
     let createdBlock: WorkoutBlockRecord | undefined;
@@ -214,12 +220,21 @@ export class WorkoutsService {
             } as typeof workoutBlocks.$inferInsert)
             .returning();
 
-          await tx.insert(workoutBlockExercises).values(
-            participants.map((participant) => ({
+          const assignments = await tx.insert(workoutBlockExercises)
+            .values(participants.map((participant) => ({
               blockId: block.id,
               userId: participant.userId,
               exerciseId,
-            })),
+            })))
+            .returning({ id: workoutBlockExercises.id });
+
+          await tx.insert(workoutExerciseSets).values(
+            assignments.flatMap(({ id }) =>
+              Array.from({ length: setsCount }, (_, index) => ({
+                workoutBlockExerciseId: id,
+                position: index + 1,
+              })),
+            ),
           );
 
           return block;
@@ -241,45 +256,30 @@ export class WorkoutsService {
     exerciseId: string,
   ) {
     await this.ensureExerciseAvailable(exerciseId);
-    const workout = await this.findWorkout(workoutId);
-    if (!workout || workout.status === WorkoutStatus.REMOVED) {
-      throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
-    }
-    if (workout.status !== WorkoutStatus.ACTIVE) {
-      throw new AppException(ErrorCode.WORKOUT_NOT_ACTIVE, 400);
-    }
-    await this.ensureParticipant(currentUserId, workoutId);
-    await this.ensureBlockBelongsToWorkout(blockId, workoutId);
-    const assignment = await this.getOwnAssignmentContext(
-      currentUserId,
-      workoutId,
-      blockId,
-      false,
-    );
-    const sets = await this.db.db
-      .select()
-      .from(workoutExerciseSets)
-      .where(eq(workoutExerciseSets.workoutBlockExerciseId, assignment.assignmentId))
-      .limit(1);
-    if (sets[0]) throw new AppException(ErrorCode.WORKOUT_EXERCISE_HAS_SETS, 400);
+    await this.db.db.transaction(async (tx) => {
+      const assignment = await this.getOwnAssignmentContext(
+        currentUserId,
+        workoutId,
+        blockId,
+        tx,
+      );
+      const [recordedSet] = await tx
+        .select({ id: workoutExerciseSets.id })
+        .from(workoutExerciseSets)
+        .where(and(
+          eq(workoutExerciseSets.workoutBlockExerciseId, assignment.assignmentId),
+          sql`num_nonnulls(${workoutExerciseSets.reps}, ${workoutExerciseSets.weight}, ${workoutExerciseSets.durationSeconds}) > 0`,
+        ))
+        .limit(1);
+      if (recordedSet) {
+        throw new AppException(ErrorCode.WORKOUT_EXERCISE_HAS_SETS, 400);
+      }
 
-    const [updated] = await this.db.db
-      .update(workoutBlockExercises)
-      .set({
-        exerciseId,
-        updatedAt: new Date(),
-      } as Partial<typeof workoutBlockExercises.$inferSelect>)
-      .where(
-        and(
-          eq(workoutBlockExercises.blockId, blockId),
-          eq(workoutBlockExercises.userId, currentUserId),
-        ),
-      )
-      .returning();
-
-    if (!updated) {
-      throw new AppException(ErrorCode.WORKOUT_BLOCK_EXERCISE_NOT_FOUND, 404);
-    }
+      await tx
+        .update(workoutBlockExercises)
+        .set({ exerciseId, updatedAt: new Date() } as Partial<typeof workoutBlockExercises.$inferSelect>)
+        .where(eq(workoutBlockExercises.id, assignment.assignmentId));
+    });
 
     return this.getBlockResponse(workoutId, blockId);
   }
@@ -400,24 +400,17 @@ export class WorkoutsService {
     blockId: string,
     dto: WorkoutSetDto,
   ) {
-    const assignment = await this.getOwnAssignmentContext(
-      currentUserId,
-      workoutId,
-      blockId,
-      true,
-    );
-    const values = this.validateSetPayload(dto, assignment.exercise, false);
-
     let createdSet: WorkoutSetRecord | undefined;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         createdSet = await this.db.db.transaction(async (tx) => {
-          await tx.execute(sql`
-            SELECT id
-            FROM workout_block_exercises
-            WHERE id = ${assignment.assignmentId}
-            FOR UPDATE
-          `);
+          const assignment = await this.getOwnAssignmentContext(
+            currentUserId,
+            workoutId,
+            blockId,
+            tx,
+          );
+          const values = this.validateSetPayload(dto, assignment.exercise, false);
 
           const maxResult = await tx.execute(sql`
             SELECT COALESCE(MAX(position), 0)::int AS max_position
@@ -453,38 +446,40 @@ export class WorkoutsService {
     setId: string,
     dto: WorkoutSetDto,
   ) {
-    const assignment = await this.getOwnAssignmentContext(
-      currentUserId,
-      workoutId,
-      blockId,
-      true,
-    );
-    const existing = await this.getSetForAssignment(assignment.assignmentId, setId);
-    if (!existing) {
-      await this.ensureSetNotOwnedByAnotherParticipant(blockId, setId);
-      throw new AppException(ErrorCode.WORKOUT_SET_NOT_FOUND, 404);
-    }
+    return this.db.db.transaction(async (tx) => {
+      const assignment = await this.getOwnAssignmentContext(
+        currentUserId,
+        workoutId,
+        blockId,
+        tx,
+      );
+      const existing = await this.getSetForAssignment(assignment.assignmentId, setId, tx);
+      if (!existing) {
+        await this.ensureSetNotOwnedByAnotherParticipant(blockId, setId, tx);
+        throw new AppException(ErrorCode.WORKOUT_SET_NOT_FOUND, 404);
+      }
 
-    const values = this.validateSetPayload(
-      {
-        reps: dto.reps ?? existing.reps ?? undefined,
-        weight: dto.weight ?? numericToNumber(existing.weight),
-        durationSeconds: dto.durationSeconds ?? existing.durationSeconds ?? undefined,
-      },
-      assignment.exercise,
-      true,
-    );
+      const values = this.validateSetPayload(
+        {
+          reps: dto.reps ?? existing.reps ?? undefined,
+          weight: dto.weight ?? numericToNumber(existing.weight),
+          durationSeconds: dto.durationSeconds ?? existing.durationSeconds ?? undefined,
+        },
+        assignment.exercise,
+        true,
+      );
 
-    const [updated] = await this.db.db
-      .update(workoutExerciseSets)
-      .set({
-        ...values,
-        isWarming: dto.isWarming ?? existing.isWarming,
-        updatedAt: new Date(),
-      } as Partial<WorkoutSetRecord>)
-      .where(eq(workoutExerciseSets.id, setId))
-      .returning();
-    return toSetResponse(updated);
+      const [updated] = await tx
+        .update(workoutExerciseSets)
+        .set({
+          ...values,
+          isWarming: dto.isWarming ?? existing.isWarming,
+          updatedAt: new Date(),
+        } as Partial<WorkoutSetRecord>)
+        .where(eq(workoutExerciseSets.id, setId))
+        .returning();
+      return toSetResponse(updated);
+    });
   }
 
   async deleteSet(
@@ -497,7 +492,6 @@ export class WorkoutsService {
       currentUserId,
       workoutId,
       blockId,
-      true,
     );
 
     let remainingSets: WorkoutSetRecord[] = [];
@@ -959,6 +953,7 @@ export class WorkoutsService {
           AND previous_assignment.exercise_id = ${exerciseId}
         JOIN workout_exercise_sets previous_set
           ON previous_set.workout_block_exercise_id = previous_assignment.id
+          AND num_nonnulls(previous_set.reps, previous_set.weight, previous_set.duration_seconds) > 0
         WHERE current_workout.id = ${currentWorkoutId}
         ORDER BY previous.completed_at DESC NULLS LAST,
           previous.started_at DESC NULLS LAST,
@@ -981,6 +976,7 @@ export class WorkoutsService {
         AND wbe.user_id = ${userId}
         AND wbe.exercise_id = ${exerciseId}
       JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
+      WHERE num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
       ORDER BY wb.position ASC, wes.position ASC
     `);
     return getRows(result).map(toSetResponse);
@@ -990,18 +986,19 @@ export class WorkoutsService {
     currentUserId: string,
     workoutId: string,
     blockId: string,
-    requireActive: boolean,
+    transaction?: WorkoutTransaction,
   ) {
-    const workout = await this.findWorkout(workoutId);
+    const db = transaction ?? this.db.db;
+    const workout = await this.findWorkout(workoutId, db);
     if (!workout || workout.status === WorkoutStatus.REMOVED) {
       throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
     }
-    if (requireActive && workout.status !== WorkoutStatus.ACTIVE) {
+    if (workout.status !== WorkoutStatus.ACTIVE) {
       throw new AppException(ErrorCode.WORKOUT_NOT_ACTIVE, 400);
     }
-    await this.ensureParticipant(currentUserId, workoutId);
+    await this.ensureParticipant(currentUserId, workoutId, db);
 
-    const result = await this.db.db.execute(sql`
+    const result = await db.execute(sql`
       SELECT
         wbe.id AS assignment_id,
         e.id AS exercise_id,
@@ -1017,6 +1014,7 @@ export class WorkoutsService {
       AND wb.workout_id = ${workoutId}
       AND wbe.user_id = ${currentUserId}
       LIMIT 1
+      ${transaction ? sql`FOR UPDATE OF wbe` : sql``}
     `);
     const row = getRows(result)[0];
     if (!row) {
