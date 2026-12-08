@@ -28,6 +28,12 @@ export class WorkoutExercisePreviewDto {
 
   @ApiProperty({ example: false })
   isCardio: boolean;
+
+  @ApiProperty({
+    example: false,
+    description: "Whether the workout enables the user's weight increment.",
+  })
+  allowWeightIncrement: boolean;
 }
 
 export class WorkoutBlockExerciseResponseDto {

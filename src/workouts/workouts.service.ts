@@ -58,6 +58,7 @@ export class WorkoutsService {
           name: dto.name.trim(),
           createdBy: currentUserId,
           status: WorkoutStatus.ACTIVE,
+          allowWeightIncrement: dto.allowWeightIncrement,
           startedAt: new Date(),
         } as typeof workouts.$inferInsert)
         .returning();
@@ -855,6 +856,7 @@ export class WorkoutsService {
         e.body_part,
         e.is_bodyweight,
         e.is_cardio,
+        w.allow_weight_increment,
         wes.id AS set_id,
         wes.position AS set_position,
         wes.reps,
@@ -864,6 +866,8 @@ export class WorkoutsService {
         wes.created_at AS set_created_at,
         wes.updated_at AS set_updated_at
       FROM workout_block_exercises wbe
+      JOIN workout_blocks wb ON wb.id = wbe.block_id
+      JOIN workouts w ON w.id = wb.workout_id
       JOIN users u ON u.id = wbe.user_id
       JOIN exercises e ON e.id = wbe.exercise_id
       LEFT JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
@@ -878,7 +882,10 @@ export class WorkoutsService {
             id: row.user_id,
             username: row.username,
           },
-          exercise: toExercisePreview(row),
+          exercise: {
+            ...toExercisePreview(row),
+            allowWeightIncrement: row.allow_weight_increment,
+          },
           sets: [],
           previousSets: [],
         });

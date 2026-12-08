@@ -129,6 +129,7 @@ export const workouts = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     status: varchar("status", { length: 16 }).notNull(),
+    allowWeightIncrement: booleanCol("allow_weight_increment").default(false).notNull(),
     startedAt: timestamp("started_at"),
     completedAt: timestamp("completed_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
