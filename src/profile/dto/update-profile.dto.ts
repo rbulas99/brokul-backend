@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
 import {
+  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -9,6 +10,7 @@ import {
   Min,
   MinLength,
 } from "class-validator";
+import { WilksCategory } from "../../common/scoring/wilks";
 
 export class UpdateProfileDto {
   @ApiPropertyOptional({ example: "radoslaw" })
@@ -31,4 +33,9 @@ export class UpdateProfileDto {
   @Min(50)
   @Max(260)
   heightCm?: number | null;
+
+  @ApiPropertyOptional({ enum: WilksCategory, nullable: true })
+  @IsOptional()
+  @IsEnum(WilksCategory)
+  wilksCategory?: WilksCategory | null;
 }

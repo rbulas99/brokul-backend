@@ -5,6 +5,7 @@ import { JwtService } from "@nestjs/jwt";
 import { AppModule } from "../src/app.module";
 import { DatabaseService } from "../src/database/database.service";
 import { ExercisesService } from "../src/exercises/exercises.service";
+import { RankingMetric } from "../src/exercises/ranking-metric";
 import { UsersService } from "../src/users/users.service";
 
 const now = new Date("2026-09-02T12:00:00.000Z");
@@ -178,6 +179,7 @@ describe("Exercises (e2e)", () => {
         userId: "friend-id",
         username: "kuba",
         oneRepMax: 116.67,
+        points: 116.67,
         weight: 100,
         reps: 5,
         workoutId: "friend-workout-id",
@@ -185,6 +187,15 @@ describe("Exercises (e2e)", () => {
         completedAt: now.toISOString(),
       },
     ]);
+  });
+
+  it("GET /exercises/:id/ranking accepts the Wilks metric", async () => {
+    const res = await authGet("/exercises/1/ranking?metric=wilks").expect(200);
+    expect(res.body[0]).toMatchObject({ oneRepMax: 116.67, points: 79.72 });
+  });
+
+  it("GET /exercises/:id/ranking rejects an unknown metric", async () => {
+    await authGet("/exercises/1/ranking?metric=unknown").expect(400);
   });
 
   it("USER gets 403 on admin endpoint", async () => {
@@ -290,11 +301,12 @@ function createExerciseServiceMock() {
         totalPages: 1,
       },
     }),
-    ranking: async () => [
+    ranking: async (_currentUserId: string, _exerciseId: string, metric: RankingMetric) => [
       {
         userId: "friend-id",
         username: "kuba",
         oneRepMax: 116.67,
+        points: metric === RankingMetric.WILKS ? 79.72 : 116.67,
         weight: 100,
         reps: 5,
         workoutId: "friend-workout-id",

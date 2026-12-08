@@ -47,6 +47,7 @@ export class ProfileService {
     }
     if (dto.bio !== undefined) updatePayload.bio = dto.bio ?? null;
     if (dto.heightCm !== undefined) updatePayload.heightCm = dto.heightCm ?? null;
+    if (dto.wilksCategory !== undefined) updatePayload.wilksCategory = dto.wilksCategory;
 
     try {
       const [updated] = await this.db.db
@@ -199,6 +200,7 @@ function toProfileResponse(user: UserRecord) {
     bio: user.bio,
     avatarUrl: user.avatarUrl,
     heightCm: user.heightCm,
+    wilksCategory: user.wilksCategory,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

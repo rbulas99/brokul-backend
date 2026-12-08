@@ -25,6 +25,8 @@ import { CreateExerciseDto } from "./dto/create-exercise.dto";
 import { UpdateExerciseDto } from "./dto/update-exercise.dto";
 import { WorkoutStatus } from "../workouts/workout-status";
 import { FriendshipStatus } from "../friends/friendship-status";
+import { wilksCoefficient } from "../common/scoring/wilks";
+import { RankingMetric } from "./ranking-metric";
 
 export type ExerciseRecord = typeof exercises.$inferSelect;
 
@@ -130,11 +132,34 @@ export class ExercisesService {
     };
   }
 
-  async ranking(currentUserId: string, exerciseId: string) {
+  async ranking(
+    currentUserId: string,
+    exerciseId: string,
+    metric: RankingMetric = RankingMetric.ONE_REP_MAX,
+  ) {
     await this.findForUser(exerciseId);
 
+    const oneRepMax = sql`(wes.weight::numeric * (1 + wes.reps::numeric / 30))`;
+    const useWilks = metric === RankingMetric.WILKS;
+    const points = useWilks
+      ? sql`${oneRepMax} * (${wilksCoefficient(sql`u.wilks_category`, sql`body_weight.weight`)})`
+      : oneRepMax;
+    const bodyWeightJoin = useWilks
+      ? sql`
+          LEFT JOIN LATERAL (
+            SELECT weight
+            FROM user_weights
+            WHERE user_id = u.id AND u.wilks_category IS NOT NULL
+            ORDER BY date DESC
+            LIMIT 1
+          ) body_weight ON TRUE
+        `
+      : sql.empty();
+
     const result = await this.db.db.execute(sql`
-      WITH friends AS (
+      WITH ranking_users AS (
+        SELECT ${currentUserId}::uuid AS user_id
+        UNION
         SELECT
           CASE
             WHEN sender_id = ${currentUserId} THEN receiver_id
@@ -144,24 +169,21 @@ export class ExercisesService {
         WHERE status = ${FriendshipStatus.ACCEPTED}
         AND (sender_id = ${currentUserId} OR receiver_id = ${currentUserId})
       ),
-      ranked AS (
+      scored_sets AS (
         SELECT
           u.id AS user_id,
           u.username,
           w.id AS workout_id,
           w.name AS workout_name,
           w.completed_at,
+          wes.created_at AS set_created_at,
           wes.reps,
           wes.weight,
-          ROUND((wes.weight::numeric * (1 + (wes.reps::numeric / 30))), 2) AS one_rep_max,
-          ROW_NUMBER() OVER (
-            PARTITION BY u.id
-            ORDER BY (wes.weight::numeric * (1 + (wes.reps::numeric / 30))) DESC,
-              w.completed_at DESC NULLS LAST,
-              wes.created_at DESC
-          ) AS per_user_rank
-        FROM friends f
-        JOIN users u ON u.id = f.user_id
+          ${oneRepMax} AS one_rep_max,
+          ${points} AS points
+        FROM ranking_users ru
+        JOIN users u ON u.id = ru.user_id
+        ${bodyWeightJoin}
         JOIN workout_participants wp ON wp.user_id = u.id
         JOIN workouts w
           ON w.id = wp.workout_id
@@ -175,6 +197,23 @@ export class ExercisesService {
         WHERE wes.weight IS NOT NULL
         AND wes.reps IS NOT NULL
         AND wes.reps > 0
+      ),
+      best_per_user AS (
+        SELECT DISTINCT ON (user_id)
+          user_id, username, workout_id, workout_name, completed_at, reps, weight,
+          ROUND(one_rep_max, 2) AS one_rep_max,
+          ROUND(points, 2) AS points
+        FROM scored_sets
+        WHERE points IS NOT NULL OR user_id = ${currentUserId}
+        ORDER BY user_id, scored_sets.points DESC NULLS LAST, scored_sets.one_rep_max DESC,
+          completed_at DESC NULLS LAST, set_created_at DESC
+      ),
+      best_results AS (
+        SELECT *, ROW_NUMBER() OVER (
+          PARTITION BY user_id = ${currentUserId}
+          ORDER BY points DESC NULLS LAST, username ASC
+        ) AS group_rank
+        FROM best_per_user
       )
       SELECT
         user_id,
@@ -184,17 +223,18 @@ export class ExercisesService {
         completed_at,
         reps,
         weight,
-        one_rep_max
-      FROM ranked
-      WHERE per_user_rank = 1
-      ORDER BY one_rep_max DESC, username ASC
-      LIMIT 10
+        one_rep_max,
+        points
+      FROM best_results
+      WHERE user_id = ${currentUserId} OR group_rank <= 10
+      ORDER BY points DESC NULLS LAST, username ASC
     `);
 
     return getRows(result).map((row) => ({
       userId: row.user_id,
       username: row.username,
       oneRepMax: Number(row.one_rep_max),
+      points: row.points === null ? null : Number(row.points),
       weight: Number(row.weight),
       reps: Number(row.reps),
       workoutId: row.workout_id,

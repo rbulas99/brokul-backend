@@ -10,6 +10,14 @@ export class ExerciseRankingResponseDto {
   @ApiProperty({ example: 112.5 })
   oneRepMax: number;
 
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 112.5,
+    description: "Estimated 1RM in kg or classic Wilks points, depending on the selected metric.",
+  })
+  points: number | null;
+
   @ApiProperty({ example: 100 })
   weight: number;
 

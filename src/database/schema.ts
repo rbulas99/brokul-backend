@@ -11,6 +11,7 @@ import {
   numeric,
   date,
 } from "drizzle-orm/pg-core";
+import { WilksCategory } from "../common/scoring/wilks";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -24,6 +25,7 @@ export const users = pgTable("users", {
   bio: text("bio"),
   avatarUrl: text("avatar_url"),
   heightCm: integer("height_cm"),
+  wilksCategory: varchar("wilks_category", { length: 6 }).$type<WilksCategory>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

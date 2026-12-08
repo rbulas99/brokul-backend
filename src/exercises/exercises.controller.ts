@@ -1,4 +1,14 @@
-import { Controller, Get, Param, Query, Req, Res, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  DefaultValuePipe,
+  Get,
+  Param,
+  ParseEnumPipe,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from "@nestjs/common";
 import { Response } from "express";
 import {
   ApiBearerAuth,
@@ -21,6 +31,7 @@ import { ExerciseResponseDto } from "./dto/exercise-response.dto";
 import { ExerciseHistoryResponseDto } from "./dto/exercise-history-response.dto";
 import { ExerciseRankingResponseDto } from "./dto/exercise-ranking-response.dto";
 import { BodyPart } from "./body-part";
+import { RankingMetric } from "./ranking-metric";
 
 @ApiTags("Exercises")
 @ApiBearerAuth()
@@ -81,12 +92,28 @@ export class ExercisesController {
     return result.items;
   }
 
-  @ApiOperation({ summary: "Top 10 friends by estimated 1RM for exercise" })
+  @ApiOperation({
+    summary: "Top 10 friends and your result for exercise",
+    description:
+      "Wilks uses estimated 1RM, the user's profile category and latest recorded body weight in kg. " +
+      "If your set can be ranked by 1RM but your Wilks inputs are missing, your result has null points.",
+  })
   @ApiParam({ name: "id", format: "uuid" })
+  @ApiQuery({
+    name: "metric",
+    enum: RankingMetric,
+    required: false,
+    schema: { default: RankingMetric.ONE_REP_MAX },
+  })
   @ApiOkResponse({ type: ExerciseRankingResponseDto, isArray: true })
   @Get(":id/ranking")
-  async ranking(@Req() req: any, @Param("id") id: string) {
-    return this.exercises.ranking(req.user.id, id);
+  async ranking(
+    @Req() req: any,
+    @Param("id") id: string,
+    @Query("metric", new DefaultValuePipe(RankingMetric.ONE_REP_MAX), new ParseEnumPipe(RankingMetric))
+    metric: RankingMetric,
+  ) {
+    return this.exercises.ranking(req.user.id, id, metric);
   }
 
   @ApiOperation({ summary: "Get exercise by id" })

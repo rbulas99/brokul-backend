@@ -1,4 +1,5 @@
 import { ApiProperty } from "@nestjs/swagger";
+import { WilksCategory } from "../../common/scoring/wilks";
 
 export class ProfileResponseDto {
   @ApiProperty({ format: "uuid" })
@@ -24,6 +25,9 @@ export class ProfileResponseDto {
 
   @ApiProperty({ nullable: true, example: 182 })
   heightCm: number | null;
+
+  @ApiProperty({ enum: WilksCategory, nullable: true })
+  wilksCategory: WilksCategory | null;
 
   @ApiProperty({ format: "date-time" })
   createdAt: Date;
