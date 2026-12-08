@@ -433,7 +433,8 @@ export class WorkoutTemplatesService {
         e.name_en,
         e.body_part,
         e.is_bodyweight,
-        e.is_cardio
+        e.is_cardio,
+        e.allow_weight_increment
       FROM workout_template_exercises wte
       JOIN exercises e ON e.id = wte.exercise_id
       WHERE wte.template_id = ${template.id}
@@ -465,7 +466,8 @@ export class WorkoutTemplatesService {
         e.name_en,
         e.body_part,
         e.is_bodyweight,
-        e.is_cardio
+        e.is_cardio,
+        e.allow_weight_increment
       FROM workout_template_exercises wte
       JOIN exercises e ON e.id = wte.exercise_id
       WHERE wte.template_id = ${templateId}
@@ -514,6 +516,7 @@ function toTemplateExerciseResponse(row: any) {
       bodyPart: row.body_part,
       isBodyweight: row.is_bodyweight,
       isCardio: row.is_cardio,
+      allowWeightIncrement: row.allow_weight_increment,
     },
     createdAt: row.created_at,
     updatedAt: row.updated_at,

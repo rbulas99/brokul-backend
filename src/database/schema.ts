@@ -82,6 +82,7 @@ export const exercises = pgTable(
     bodyPart: varchar("body_part", { length: 32 }).notNull(),
     isBodyweight: booleanCol("is_bodyweight").default(false).notNull(),
     isCardio: booleanCol("is_cardio").default(false).notNull(),
+    allowWeightIncrement: booleanCol("allow_weight_increment").default(false).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
     isRemoved: booleanCol("is_removed").default(false).notNull(),
@@ -129,7 +130,6 @@ export const workouts = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     status: varchar("status", { length: 16 }).notNull(),
-    allowWeightIncrement: booleanCol("allow_weight_increment").default(false).notNull(),
     startedAt: timestamp("started_at"),
     completedAt: timestamp("completed_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),

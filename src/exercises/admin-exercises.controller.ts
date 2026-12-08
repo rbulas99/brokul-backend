@@ -122,6 +122,7 @@ function toAdminResponse(exercise: any): AdminExerciseResponseDto {
     bodyPart: exercise.bodyPart,
     isBodyweight: exercise.isBodyweight,
     isCardio: exercise.isCardio,
+    allowWeightIncrement: exercise.allowWeightIncrement,
     createdAt: exercise.createdAt,
     updatedAt: exercise.updatedAt,
     isRemoved: exercise.isRemoved,

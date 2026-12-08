@@ -29,6 +29,9 @@ export class ExerciseResponseDto {
   @ApiProperty({ example: false })
   isCardio: boolean;
 
+  @ApiProperty({ example: false })
+  allowWeightIncrement: boolean;
+
   @ApiProperty({ format: "date-time" })
   createdAt: Date;
 

@@ -19,6 +19,9 @@ export class TemplateExercisePreviewDto {
 
   @ApiProperty({ example: false })
   isCardio: boolean;
+
+  @ApiProperty({ example: false })
+  allowWeightIncrement: boolean;
 }
 
 export class WorkoutTemplateExerciseResponseDto {

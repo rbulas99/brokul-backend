@@ -254,6 +254,7 @@ export class ExercisesService {
         bodyPart: dto.bodyPart,
         isBodyweight: dto.isBodyweight ?? false,
         isCardio: dto.isCardio ?? false,
+        allowWeightIncrement: dto.allowWeightIncrement ?? false,
       } as typeof exercises.$inferInsert)
       .returning();
     return created;
@@ -265,6 +266,7 @@ export class ExercisesService {
       .update(exercises)
       .set({
         ...dto,
+        allowWeightIncrement: dto.allowWeightIncrement ?? undefined,
         updatedAt: new Date(),
       } as Partial<ExerciseRecord>)
       .where(eq(exercises.id, id))

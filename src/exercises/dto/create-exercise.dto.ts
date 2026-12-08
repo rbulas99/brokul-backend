@@ -34,4 +34,9 @@ export class CreateExerciseDto {
   @IsOptional()
   @IsBoolean()
   isCardio?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  allowWeightIncrement?: boolean;
 }

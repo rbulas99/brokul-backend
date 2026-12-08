@@ -31,7 +31,7 @@ export class WorkoutExercisePreviewDto {
 
   @ApiProperty({
     example: false,
-    description: "Whether the workout enables the user's weight increment.",
+    description: "Whether the exercise enables the user's weight increment.",
   })
   allowWeightIncrement: boolean;
 }

@@ -3,13 +3,11 @@ import { Transform } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
-  IsBoolean,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
   MinLength,
-  ValidateIf,
 } from "class-validator";
 
 export const MAX_WORKOUT_PARTICIPANTS = 10;
@@ -20,11 +18,6 @@ export class CreateWorkoutDto {
   @MinLength(1)
   @MaxLength(120)
   name: string;
-
-  @ApiPropertyOptional({ default: false })
-  @ValidateIf((_object, value) => value !== undefined)
-  @IsBoolean()
-  allowWeightIncrement?: boolean;
 
   @ApiPropertyOptional({
     type: String,

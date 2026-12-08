@@ -135,6 +135,7 @@ export function toUserResponse(exercise: any): ExerciseResponseDto {
     bodyPart: exercise.bodyPart,
     isBodyweight: exercise.isBodyweight,
     isCardio: exercise.isCardio,
+    allowWeightIncrement: exercise.allowWeightIncrement,
     createdAt: exercise.createdAt,
     updatedAt: exercise.updatedAt,
   };
