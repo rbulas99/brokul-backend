@@ -12,6 +12,7 @@ import { FriendsModule } from "./friends/friends.module";
 import { ProfileModule } from "./profile/profile.module";
 import { WorkoutsModule } from "./workouts/workouts.module";
 import { WorkoutTemplatesModule } from "./workout-templates/workout-templates.module";
+import { DashboardModule } from "./dashboard/dashboard.module";
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { WorkoutTemplatesModule } from "./workout-templates/workout-templates.mo
     ProfileModule,
     WorkoutsModule,
     WorkoutTemplatesModule,
+    DashboardModule,
   ],
   controllers: [HealthController],
 })

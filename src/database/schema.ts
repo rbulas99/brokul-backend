@@ -24,8 +24,11 @@ export const users = pgTable("users", {
   isAdmin: booleanCol("is_admin").default(false).notNull(),
   bio: text("bio"),
   avatarUrl: text("avatar_url"),
+  avatarUpdatedAt: timestamp("avatar_updated_at"),
   heightCm: integer("height_cm"),
-  wilksCategory: varchar("wilks_category", { length: 6 }).$type<WilksCategory>(),
+  wilksCategory: varchar("wilks_category", {
+    length: 6,
+  }).$type<WilksCategory>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -82,7 +85,9 @@ export const exercises = pgTable(
     bodyPart: varchar("body_part", { length: 32 }).notNull(),
     isBodyweight: booleanCol("is_bodyweight").default(false).notNull(),
     isCardio: booleanCol("is_cardio").default(false).notNull(),
-    allowWeightIncrement: booleanCol("allow_weight_increment").default(false).notNull(),
+    allowWeightIncrement: booleanCol("allow_weight_increment")
+      .default(false)
+      .notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
     isRemoved: booleanCol("is_removed").default(false).notNull(),
@@ -155,10 +160,9 @@ export const workoutParticipants = pgTable(
     joinedAt: timestamp("joined_at").defaultNow().notNull(),
   },
   (table) => ({
-    workoutUserUniqueIdx: uniqueIndex("workout_participants_workout_user_idx").on(
-      table.workoutId,
-      table.userId,
-    ),
+    workoutUserUniqueIdx: uniqueIndex(
+      "workout_participants_workout_user_idx",
+    ).on(table.workoutId, table.userId),
     workoutIdIdx: index("workout_participants_workout_id_idx").on(
       table.workoutId,
     ),
@@ -178,10 +182,9 @@ export const workoutBlocks = pgTable(
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => ({
-    workoutPositionUniqueIdx: uniqueIndex("workout_blocks_workout_position_idx").on(
-      table.workoutId,
-      table.position,
-    ),
+    workoutPositionUniqueIdx: uniqueIndex(
+      "workout_blocks_workout_position_idx",
+    ).on(table.workoutId, table.position),
     workoutIdIdx: index("workout_blocks_workout_id_idx").on(table.workoutId),
   }),
 );
@@ -203,10 +206,9 @@ export const workoutBlockExercises = pgTable(
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => ({
-    blockUserUniqueIdx: uniqueIndex("workout_block_exercises_block_user_idx").on(
-      table.blockId,
-      table.userId,
-    ),
+    blockUserUniqueIdx: uniqueIndex(
+      "workout_block_exercises_block_user_idx",
+    ).on(table.blockId, table.userId),
     blockIdIdx: index("workout_block_exercises_block_id_idx").on(table.blockId),
     userIdIdx: index("workout_block_exercises_user_id_idx").on(table.userId),
     exerciseIdIdx: index("workout_block_exercises_exercise_id_idx").on(

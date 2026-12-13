@@ -1,0 +1,45 @@
+import { Controller, Get, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { Response } from "express";
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOkResponse,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from "@nestjs/swagger";
+import { JwtGuard } from "../auth/jwt.guard";
+import {
+  paginationHeaders,
+  setPaginationHeaders,
+} from "../common/pagination/pagination";
+import { DashboardService } from "./dashboard.service";
+import { ListDashboardDto } from "./dto/list-dashboard.dto";
+import { DashboardItemResponseDto } from "./responses/dashboard.response";
+
+@ApiTags("Dashboard")
+@ApiBearerAuth()
+@UseGuards(JwtGuard)
+@Controller("dashboard")
+export class DashboardController {
+  constructor(private readonly dashboard: DashboardService) {}
+
+  @ApiOperation({ summary: "List recent friend and ranking activity" })
+  @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
+  @ApiQuery({ name: "limit", required: false, type: Number, example: 20 })
+  @ApiOkResponse({ type: DashboardItemResponseDto, isArray: true })
+  @ApiHeader(paginationHeaders[0])
+  @ApiHeader(paginationHeaders[1])
+  @ApiHeader(paginationHeaders[2])
+  @ApiHeader(paginationHeaders[3])
+  @Get()
+  async list(
+    @Req() req: any,
+    @Query() query: ListDashboardDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.dashboard.list(req.user.id, query);
+    setPaginationHeaders(res, result.meta);
+    return result.items;
+  }
+}

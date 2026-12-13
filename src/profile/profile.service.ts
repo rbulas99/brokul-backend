@@ -46,8 +46,10 @@ export class ProfileService {
       updatePayload.username_ci = usernameCi;
     }
     if (dto.bio !== undefined) updatePayload.bio = dto.bio ?? null;
-    if (dto.heightCm !== undefined) updatePayload.heightCm = dto.heightCm ?? null;
-    if (dto.wilksCategory !== undefined) updatePayload.wilksCategory = dto.wilksCategory;
+    if (dto.heightCm !== undefined)
+      updatePayload.heightCm = dto.heightCm ?? null;
+    if (dto.wilksCategory !== undefined)
+      updatePayload.wilksCategory = dto.wilksCategory;
 
     try {
       const [updated] = await this.db.db
@@ -121,7 +123,9 @@ export class ProfileService {
           weight: String(dto.weight),
           updatedAt: new Date(),
         } as Partial<UserWeightRecord>)
-        .where(and(eq(userWeights.id, weightId), eq(userWeights.userId, userId)))
+        .where(
+          and(eq(userWeights.id, weightId), eq(userWeights.userId, userId)),
+        )
         .returning();
       return toWeightResponse(updated);
     } catch (err: any) {
@@ -145,6 +149,7 @@ export class ProfileService {
       .update(users)
       .set({
         avatarUrl,
+        avatarUpdatedAt: new Date(),
         updatedAt: new Date(),
       } as Partial<UserRecord>)
       .where(eq(users.id, userId))
@@ -158,6 +163,7 @@ export class ProfileService {
       .update(users)
       .set({
         avatarUrl: null,
+        avatarUpdatedAt: null,
         updatedAt: new Date(),
       } as Partial<UserRecord>)
       .where(eq(users.id, userId))
