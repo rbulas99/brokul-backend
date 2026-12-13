@@ -69,6 +69,13 @@ export class WorkoutSetResponseDto {
   @ApiProperty({ example: false })
   isWarming: boolean;
 
+  @ApiProperty({
+    example: false,
+    description:
+      "Personal best: the set establishes a new estimated 1RM for this exercise.",
+  })
+  isPb: boolean;
+
   @ApiProperty({ format: "date-time" })
   createdAt: Date;
 

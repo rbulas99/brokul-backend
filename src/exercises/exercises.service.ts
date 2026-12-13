@@ -19,7 +19,10 @@ import {
   PaginationMeta,
 } from "../common/pagination/pagination";
 import { BodyPart, isBodyPart } from "./body-part";
-import { AdminListExercisesDto, ListExercisesDto } from "./dto/list-exercises.dto";
+import {
+  AdminListExercisesDto,
+  ListExercisesDto,
+} from "./dto/list-exercises.dto";
 import { ListExerciseHistoryDto } from "./dto/list-exercise-history.dto";
 import { CreateExerciseDto } from "./dto/create-exercise.dto";
 import { UpdateExerciseDto } from "./dto/update-exercise.dto";
@@ -63,7 +66,11 @@ export class ExercisesService {
     return exercise;
   }
 
-  async history(currentUserId: string, exerciseId: string, query: ListExerciseHistoryDto) {
+  async history(
+    currentUserId: string,
+    exerciseId: string,
+    query: ListExerciseHistoryDto,
+  ) {
     await this.findForUser(exerciseId);
     const pagination = normalizePagination(query);
 
@@ -349,31 +356,60 @@ export class ExercisesService {
   ) {
     const result = await this.db.db.execute(sql`
       SELECT
+        w.id AS workout_id,
         wes.id,
         wes.position,
         wes.reps,
         wes.weight,
         wes.duration_seconds,
-        wes.is_warming
-      FROM workout_blocks wb
+        wes.is_warming,
+        wb.position AS block_position,
+        w.completed_at,
+        w.started_at,
+        w.created_at
+      FROM workouts w
+      JOIN workout_blocks wb ON wb.workout_id = w.id
       JOIN workout_block_exercises wbe
         ON wbe.block_id = wb.id
         AND wbe.user_id = ${currentUserId}
         AND wbe.exercise_id = ${exerciseId}
       JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
-      WHERE wb.workout_id = ${workoutId}
-      AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
-      ORDER BY wb.position ASC, wes.position ASC
+      WHERE w.status = ${WorkoutStatus.COMPLETED}
+      AND wes.reps IS NOT NULL
+      AND wes.weight IS NOT NULL
+      AND wes.is_warming = false
+      ORDER BY w.completed_at ASC NULLS LAST,
+        w.started_at ASC NULLS LAST,
+        w.created_at ASC,
+        wb.position ASC,
+        wes.position ASC
     `);
 
-    return getRows(result).map((row) => ({
-      id: row.id,
-      position: row.position,
-      reps: row.reps ?? null,
-      weight: row.weight === null || row.weight === undefined ? null : Number(row.weight),
-      durationSeconds: row.duration_seconds ?? null,
-      isWarming: row.is_warming ?? false,
-    }));
+    let best = 0;
+    const setsByWorkout = new Map<string, any[]>();
+    for (const row of getRows(result)) {
+      const estimated = row.is_warming
+        ? null
+        : estimatedOneRepMax(row.reps, row.weight);
+      const isPb = estimated !== null && estimated > best;
+      if (isPb) best = estimated as number;
+
+      const set = {
+        id: row.id,
+        position: row.position,
+        reps: row.reps === null ? null : Number(row.reps),
+        weight: row.weight === null ? null : Number(row.weight),
+        durationSeconds:
+          row.duration_seconds === null ? null : Number(row.duration_seconds),
+        isWarming: row.is_warming,
+        isPb,
+      };
+      const workoutSets = setsByWorkout.get(String(row.workout_id)) ?? [];
+      workoutSets.push(set);
+      setsByWorkout.set(String(row.workout_id), workoutSets);
+    }
+
+    return setsByWorkout.get(workoutId) ?? [];
   }
 
   private buildFilters(query: ListExercisesDto, includeRemoved: boolean) {
@@ -424,5 +460,17 @@ export class ExercisesService {
 }
 
 function getRows(result: any): any[] {
-  return Array.isArray(result) ? result : result.rows ?? [];
+  return Array.isArray(result) ? result : (result.rows ?? []);
+}
+
+function estimatedOneRepMax(
+  reps: number | string | null,
+  weight: number | string | null,
+) {
+  if (reps === null || weight === null) return null;
+  const parsedReps = Number(reps);
+  const parsedWeight = Number(weight);
+  if (!Number.isFinite(parsedReps) || parsedReps <= 0) return null;
+  if (!Number.isFinite(parsedWeight) || parsedWeight <= 0) return null;
+  return parsedWeight * (1 + parsedReps / 30);
 }
