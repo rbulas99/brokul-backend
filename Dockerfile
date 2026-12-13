@@ -20,6 +20,7 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
 COPY scripts/migrate.js ./scripts/migrate.js
 COPY migrations ./migrations
+COPY public ./public
 RUN mkdir -p uploads/avatars && chown -R node:node uploads
 
 USER node

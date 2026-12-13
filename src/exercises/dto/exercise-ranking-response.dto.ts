@@ -7,6 +7,9 @@ export class ExerciseRankingResponseDto {
   @ApiProperty({ example: "mati" })
   username: string;
 
+  @ApiProperty({ example: "/uploads/avatars/mati.jpg" })
+  avatarUrl: string;
+
   @ApiProperty({ example: 112.5 })
   oneRepMax: number;
 

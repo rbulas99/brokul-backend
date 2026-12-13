@@ -2,6 +2,7 @@ import { ExerciseHistorySetResponseDto } from "./dto/exercise-history-response.d
 import { scoredSets } from "../workouts/personal-bests";
 import { Injectable } from "@nestjs/common";
 import { and, asc, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { avatarPath } from "../common/avatar";
 import { DatabaseService } from "../database/database.service";
 import {
   exercises,
@@ -203,6 +204,7 @@ export class ExercisesService {
         SELECT
           u.id AS user_id,
           u.username,
+          u.avatar_url,
           u.show_workout_names_to_friends,
           w.id AS workout_id,
           w.name AS workout_name,
@@ -231,7 +233,7 @@ export class ExercisesService {
       ),
       best_per_user AS (
         SELECT DISTINCT ON (user_id)
-          user_id, username, show_workout_names_to_friends, workout_id, workout_name, completed_at, reps, weight,
+          user_id, username, avatar_url, show_workout_names_to_friends, workout_id, workout_name, completed_at, reps, weight,
           ROUND(one_rep_max, 2) AS one_rep_max,
           ROUND(points, 2) AS points
         FROM scored_sets
@@ -249,6 +251,7 @@ export class ExercisesService {
       SELECT
         user_id,
         username,
+        avatar_url,
         show_workout_names_to_friends,
         workout_id,
         workout_name,
@@ -265,6 +268,7 @@ export class ExercisesService {
     return getRows(result).map((row) => ({
       userId: row.user_id,
       username: row.username,
+      avatarUrl: avatarPath(row.avatar_url),
       oneRepMax: Number(row.one_rep_max),
       points: row.points === null ? null : Number(row.points),
       weight: Number(row.weight),

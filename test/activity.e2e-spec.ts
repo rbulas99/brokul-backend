@@ -186,6 +186,24 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     expect(JSON.stringify(items)).not.toContain("secret");
   });
 
+  it("returns current avatar paths for personal bests and every ranking entry", async () => {
+    const path = "/uploads/avatars/friend.jpg";
+    try {
+      for (const avatar of [path, null]) {
+        await pool.query("UPDATE users SET avatar_url = $1 WHERE id = $2", [avatar, friend]);
+        const { items } = await dashboard.list(viewer, {});
+        const expected = avatar ?? "/assets/default-avatar.png";
+        const records = items.filter((item) => item.type === "friendPersonalBest");
+        expect(records.map((item) => item.friend.avatarUrl)).toEqual([expected, expected]);
+        expect(items.flatMap((item) => item.ranking ?? [])).toEqual([
+          expect.objectContaining({ userId: friend, avatarUrl: expected }),
+        ]);
+      }
+    } finally {
+      await pool.query("UPDATE users SET avatar_url = NULL WHERE id = $1", [friend]);
+    }
+  });
+
   it("cycles rankings at global slots 5, 10 and 15 across uneven pages", async () => {
     const ids: string[] = [];
     try {

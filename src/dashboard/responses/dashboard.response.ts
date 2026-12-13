@@ -16,8 +16,8 @@ export class DashboardFriendDto {
   @ApiProperty({ example: "mati" })
   username: string;
 
-  @ApiPropertyOptional({ nullable: true, example: "/uploads/avatars/mati.jpg" })
-  avatarUrl: string | null;
+  @ApiProperty({ example: "/uploads/avatars/mati.jpg" })
+  avatarUrl: string;
 }
 
 export class DashboardExerciseDto {

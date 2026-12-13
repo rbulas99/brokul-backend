@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { sql } from "drizzle-orm";
+import { avatarPath } from "../common/avatar";
+import type { ExerciseRankingResponseDto } from "../exercises/dto/exercise-ranking-response.dto";
 import { DatabaseService } from "../database/database.service";
 import { FriendshipStatus } from "../friends/friendship-status";
 import { scoredSets } from "../workouts/personal-bests";
@@ -24,7 +26,7 @@ type DashboardItem = {
   friend?: {
     id: string;
     username: string;
-    avatarUrl: string | null;
+    avatarUrl: string;
   };
   exercise?: {
     id: string;
@@ -44,13 +46,13 @@ type DashboardItem = {
     reps: number;
     estimatedOneRepMax: number;
   };
-  ranking?: any[];
+  ranking?: ExerciseRankingResponseDto[];
   weeklySummary?: {
     workoutCount: number;
     participants: Array<{
       id: string;
       username: string;
-      avatarUrl: string | null;
+      avatarUrl: string;
     }>;
     favoriteExercise?: {
       id: string;
@@ -158,7 +160,7 @@ export class DashboardService {
           friend: {
             id: row.id,
             username: row.username,
-            avatarUrl: row.avatar_url,
+            avatarUrl: avatarPath(row.avatar_url),
           },
         }) as DashboardItem,
     );
@@ -265,7 +267,7 @@ export class DashboardService {
           friend: {
             id: row.friend_id,
             username: row.username,
-            avatarUrl: row.avatar_url,
+            avatarUrl: avatarPath(row.avatar_url),
           },
           workout: {
             id: row.id,
@@ -314,7 +316,7 @@ export class DashboardService {
         friend: {
           id: row.user_id,
           username: row.username,
-          avatarUrl: row.avatar_url,
+          avatarUrl: avatarPath(row.avatar_url),
         },
         exercise: {
           id: row.exercise_id,
@@ -412,7 +414,7 @@ export class DashboardService {
         participants: getRows(participantResult).map((row) => ({
           id: row.id,
           username: row.username,
-          avatarUrl: row.avatar_url,
+          avatarUrl: avatarPath(row.avatar_url),
         })),
         favoriteExercise: favorite
           ? {

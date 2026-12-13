@@ -18,6 +18,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.use(openCors);
   app.use(helmet({ crossOriginResourcePolicy: false }));
+  app.useStaticAssets(join(process.cwd(), "public"), { prefix: "/assets/" });
   app.useStaticAssets(join(process.cwd(), "uploads"), {
     prefix: "/uploads/",
   });
