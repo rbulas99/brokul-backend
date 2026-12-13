@@ -146,9 +146,9 @@ describe("Friends (e2e)", () => {
         { id: "weight-1", date: "2026-09-01", weight: 82.4 },
       ],
     });
-    expect(res.body.recentWorkouts).toHaveLength(3);
+    expect(res.body.recentWorkouts).toHaveLength(5);
     expect(res.body.recentWorkouts[0]).toMatchObject({
-      id: "workout-3",
+      id: "workout-5",
       name: "Pull",
       blocksCount: 4,
     });
@@ -441,7 +441,9 @@ function friendWeightHistory(userId: string) {
 function friendRecentWorkouts(userId: string) {
   if (userId !== userB.id) return [];
   return [
-    recentWorkout("workout-3", "Pull", 4),
+    recentWorkout("workout-5", "Pull", 4),
+    recentWorkout("workout-4", "Upper", 4),
+    recentWorkout("workout-3", "Lower", 5),
     recentWorkout("workout-2", "Push", 5),
     recentWorkout("workout-1", "Legs", 3),
   ];

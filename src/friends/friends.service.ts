@@ -374,7 +374,7 @@ export class FriendsService {
       ${showWorkoutNamesToFriends ? sql`AND w.name IS NOT NULL` : sql``}
       GROUP BY w.id
       ORDER BY COALESCE(w.completed_at, w.started_at, w.created_at) DESC
-      LIMIT 3
+      LIMIT 5
     `);
 
     return getRows(result).map((row, index) => ({
