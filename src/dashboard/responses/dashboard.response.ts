@@ -40,6 +40,22 @@ export class DashboardWorkoutDto {
 
   @ApiProperty({ format: "date-time", nullable: true })
   completedAt: Date | null;
+
+  @ApiPropertyOptional({
+    example: 6,
+    description:
+      "Distinct exercises with recorded sets for this friend on friendWorkoutCompleted.",
+  })
+  exerciseCount?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    example: 3600,
+    nullable: true,
+    description:
+      "Elapsed seconds on friendWorkoutCompleted, or null if the start time is missing or invalid.",
+  })
+  durationSeconds?: number | null;
 }
 
 export class DashboardSetDto {

@@ -11,6 +11,7 @@
     "db:seed:exercises": "psql \"$DATABASE_URL\" -f scripts/seed-exercises.sql",
     "lint": "eslint \"src/**/*.{ts,js}\" --fix",
     "test": "jest",
+    "test:postgres": "TEST_POSTGRES=1 jest --runInBand test/activity.e2e-spec.ts",
     "test:e2e": "jest --config ./jest-e2e.json"
   },
   "dependencies": {

@@ -73,6 +73,11 @@ describe("Profile (e2e)", () => {
     expect(res.body.heightCm).toBe(182);
   });
 
+  it("rejects unsupported or null privacy settings", async () => {
+    await authed().patch("/profile").send({ isPublicProfile: true }).expect(400);
+    await authed().patch("/profile").send({ showWorkoutNamesToFriends: null }).expect(400);
+  });
+
   it("manages profile weight history", async () => {
     const first = await authed()
       .post("/profile/weights")

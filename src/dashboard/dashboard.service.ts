@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
 import { FriendshipStatus } from "../friends/friendship-status";
+import { scoredSets } from "../workouts/personal-bests";
 import { WorkoutStatus } from "../workouts/workout-status";
 import { ExercisesService } from "../exercises/exercises.service";
 import { RankingMetric } from "../exercises/ranking-metric";
@@ -14,6 +15,7 @@ import { ListDashboardDto } from "./dto/list-dashboard.dto";
 import { DashboardItemType } from "./responses/dashboard.response";
 
 const RECENCY_DAYS = 30;
+const RANKING_INTERVAL = 5;
 
 type DashboardItem = {
   type: DashboardItemType;
@@ -33,6 +35,8 @@ type DashboardItem = {
     id: string;
     name: string;
     completedAt: Date | null;
+    exerciseCount?: number;
+    durationSeconds?: number | null;
   };
   set?: {
     id: string;
@@ -73,29 +77,51 @@ export class DashboardService {
     const pagination = normalizePagination(query);
     const cutoff = new Date(Date.now() - RECENCY_DAYS * 24 * 60 * 60 * 1000);
 
-    const [avatars, rankingItem, workouts, personalBests, weeklySummary] =
+    const [avatars, rankings, workouts, personalBests, weeklySummary] =
       await Promise.all([
         this.getRecentAvatarUpdates(currentUserId, cutoff),
-        this.getRandomRanking(currentUserId, cutoff),
+        this.getDailyRankings(currentUserId, cutoff),
         this.getRecentCompletedWorkouts(currentUserId, cutoff),
         this.getRecentPersonalBests(currentUserId, cutoff),
         this.getWeeklySummary(currentUserId),
       ]);
 
-    const items = [
+    const events = [
       ...avatars,
-      ...(pagination.page === 1 && weeklySummary ? [weeklySummary] : []),
-      ...(rankingItem ? [rankingItem] : []),
+      ...(weeklySummary ? [weeklySummary] : []),
       ...workouts,
       ...personalBests,
-    ].sort((a, b) => {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      return toTimestamp(b.occurredAt) - toTimestamp(a.occurredAt);
-    });
+    ].sort(
+      (a, b) =>
+        toTimestamp(b.occurredAt) - toTimestamp(a.occurredAt) ||
+        a.priority - b.priority,
+    );
 
+    // Insert after every four events before slicing so page boundaries never reset the cadence.
+    const items: DashboardItem[] = [];
+    let nextRanking = 0;
+    for (const event of events) {
+      items.push(event);
+      if (rankings.length && (items.length + 1) % RANKING_INTERVAL === 0) {
+        items.push(rankings[nextRanking++ % rankings.length]);
+      }
+    }
     const paged = items.slice(
       pagination.offset,
       pagination.offset + pagination.limit,
+    );
+    // Repeated slots share the same candidate within this request.
+    const visibleRankings = new Set(
+      paged.filter((item) => item.type === DashboardItemType.EXERCISE_RANKING),
+    );
+    await Promise.all(
+      Array.from(visibleRankings, async (item) => {
+        item.ranking = await this.exercises.ranking(
+          currentUserId,
+          item.exercise.id,
+          RankingMetric.ONE_REP_MAX,
+        );
+      }),
     );
     return {
       items: paged,
@@ -120,7 +146,7 @@ export class DashboardService {
       AND u.avatar_url IS NOT NULL
       AND u.avatar_updated_at IS NOT NULL
       AND u.avatar_updated_at >= ${cutoff}
-      ORDER BY u.avatar_updated_at DESC
+      ORDER BY u.avatar_updated_at DESC, u.id
     `);
 
     return getRows(result).map(
@@ -128,7 +154,7 @@ export class DashboardService {
         ({
           type: DashboardItemType.FRIEND_AVATAR_UPDATED,
           priority: 1,
-          occurredAt: row.avatar_updated_at,
+          occurredAt: new Date(row.avatar_updated_at),
           friend: {
             id: row.id,
             username: row.username,
@@ -138,10 +164,10 @@ export class DashboardService {
     );
   }
 
-  private async getRandomRanking(
+  private async getDailyRankings(
     currentUserId: string,
     cutoff: Date,
-  ): Promise<DashboardItem | null> {
+  ): Promise<DashboardItem[]> {
     const result = await this.db.db.execute(sql`
       WITH ranking_users AS (
         SELECT ${currentUserId}::uuid AS user_id
@@ -172,34 +198,24 @@ export class DashboardService {
       JOIN workout_exercise_sets wes
         ON wes.workout_block_exercise_id = wbe.id
         AND wes.is_warming = false
-        AND wes.reps IS NOT NULL
-        AND wes.weight IS NOT NULL
+        AND wes.reps > 0
+        AND wes.weight > 0
       GROUP BY e.id, e.name_pl, e.name_en
-      ORDER BY random()
-      LIMIT 1
+      ORDER BY md5(e.id::text || ${currentUserId}::text || (now() AT TIME ZONE 'UTC')::date::text), e.id
     `);
 
-    const row = getRows(result)[0];
-    if (!row) return null;
-
-    const ranking = await this.exercises.ranking(
-      currentUserId,
-      row.id,
-      RankingMetric.ONE_REP_MAX,
+    return getRows(result).map(
+      (row): DashboardItem => ({
+        type: DashboardItemType.EXERCISE_RANKING,
+        priority: 2,
+        occurredAt: new Date(row.occurred_at),
+        exercise: {
+          id: row.id,
+          namePl: row.name_pl,
+          nameEn: row.name_en,
+        },
+      }),
     );
-    if (!ranking.length) return null;
-
-    return {
-      type: DashboardItemType.EXERCISE_RANKING,
-      priority: 2,
-      occurredAt: row.occurred_at,
-      exercise: {
-        id: row.id,
-        namePl: row.name_pl,
-        nameEn: row.name_en,
-      },
-      ranking,
-    };
   }
 
   private async getRecentCompletedWorkouts(
@@ -211,10 +227,20 @@ export class DashboardService {
         u.id AS friend_id,
         u.username,
         u.avatar_url,
-        u.show_workout_names_to_friends,
         w.id,
-        w.name,
-        w.completed_at
+        CASE WHEN u.show_workout_names_to_friends THEN w.name ELSE 'Trening' END AS workout_name,
+        w.completed_at,
+        CASE WHEN w.started_at <= w.completed_at
+          THEN floor(extract(epoch FROM w.completed_at - w.started_at))::int
+        END AS duration_seconds,
+        (
+          SELECT count(DISTINCT a.exercise_id)::int
+          FROM workout_blocks b
+          JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = u.id
+          JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = a.id
+          WHERE b.workout_id = w.id
+            AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
+        ) AS exercise_count
       FROM friendships f
       JOIN users u ON u.id = CASE
         WHEN f.sender_id = ${currentUserId} THEN f.receiver_id
@@ -227,7 +253,7 @@ export class DashboardService {
       AND w.status = ${WorkoutStatus.COMPLETED}
       AND w.completed_at IS NOT NULL
       AND w.completed_at >= ${cutoff}
-      ORDER BY w.completed_at DESC
+      ORDER BY w.completed_at DESC, w.id, u.id
     `);
 
     return getRows(result).map(
@@ -235,7 +261,7 @@ export class DashboardService {
         ({
           type: DashboardItemType.FRIEND_WORKOUT_COMPLETED,
           priority: 3,
-          occurredAt: row.completed_at,
+          occurredAt: new Date(row.completed_at),
           friend: {
             id: row.friend_id,
             username: row.username,
@@ -243,10 +269,10 @@ export class DashboardService {
           },
           workout: {
             id: row.id,
-            name: row.show_workout_names_to_friends
-              ? row.workout_name
-              : "Trening",
-            completedAt: row.completed_at,
+            name: row.workout_name,
+            completedAt: new Date(row.completed_at),
+            exerciseCount: row.exercise_count,
+            durationSeconds: row.duration_seconds,
           },
         }) as DashboardItem,
     );
@@ -254,75 +280,39 @@ export class DashboardService {
 
   private async getRecentPersonalBests(currentUserId: string, cutoff: Date) {
     const result = await this.db.db.execute(sql`
-      SELECT
-        u.id AS friend_id,
-        u.username,
-        u.avatar_url,
-        u.show_workout_names_to_friends,
-        e.id AS exercise_id,
-        e.name_pl,
-        e.name_en,
-        w.id AS workout_id,
-        w.name AS workout_name,
-        w.completed_at,
-        w.started_at,
-        w.created_at,
-        wes.id AS set_id,
-        wes.reps,
-        wes.weight,
-        wb.position AS block_position,
-        wes.position AS set_position
-      FROM friendships f
-      JOIN users u ON u.id = CASE
-        WHEN f.sender_id = ${currentUserId} THEN f.receiver_id
-        ELSE f.sender_id
-      END
-      JOIN workout_participants wp ON wp.user_id = u.id
-      JOIN workouts w ON w.id = wp.workout_id
-        AND w.status = ${WorkoutStatus.COMPLETED}
-      JOIN workout_blocks wb ON wb.workout_id = w.id
-      JOIN workout_block_exercises wbe
-        ON wbe.block_id = wb.id
-        AND wbe.user_id = u.id
-      JOIN exercises e ON e.id = wbe.exercise_id AND e.is_removed = false
-      JOIN workout_exercise_sets wes
-        ON wes.workout_block_exercise_id = wbe.id
-        AND wes.is_warming = false
-        AND wes.reps IS NOT NULL
-        AND wes.weight IS NOT NULL
-      WHERE (f.sender_id = ${currentUserId} OR f.receiver_id = ${currentUserId})
-      AND f.status = ${FriendshipStatus.ACCEPTED}
-      ORDER BY u.id, e.id,
-        w.completed_at ASC NULLS LAST,
-        w.started_at ASC NULLS LAST,
-        w.created_at ASC,
-        wb.position ASC,
-        wes.position ASC
+      WITH recent_pairs AS (
+        SELECT DISTINCT wp.user_id, a.exercise_id
+        FROM friendships f
+        JOIN workout_participants wp ON wp.user_id = CASE
+          WHEN f.sender_id = ${currentUserId} THEN f.receiver_id ELSE f.sender_id END
+        JOIN workouts w ON w.id = wp.workout_id
+        JOIN workout_blocks b ON b.workout_id = w.id
+        JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = wp.user_id
+        WHERE (f.sender_id = ${currentUserId} OR f.receiver_id = ${currentUserId})
+          AND f.status = ${FriendshipStatus.ACCEPTED}
+          AND w.status = ${WorkoutStatus.COMPLETED} AND w.completed_at >= ${cutoff}
+      ), scored AS (${scoredSets(sql`
+        (wbe.user_id, wbe.exercise_id) IN (SELECT user_id, exercise_id FROM recent_pairs)
+        AND NOT wes.is_warming AND wes.reps > 0 AND wes.weight > 0
+      `)})
+      SELECT s.user_id, u.username, u.avatar_url, s.exercise_id, e.name_pl, e.name_en,
+        s.workout_id, s.completed_at, s.id, s.weight, s.reps, s.score / 30 AS estimated,
+        CASE WHEN u.show_workout_names_to_friends THEN w.name ELSE 'Trening' END AS workout_name
+      FROM scored s
+      JOIN users u ON u.id = s.user_id
+      JOIN exercises e ON e.id = s.exercise_id AND NOT e.is_removed
+      JOIN workouts w ON w.id = s.workout_id
+      WHERE s.is_pb AND s.completed_at >= ${cutoff}
+      ORDER BY s.completed_at DESC, s.workout_id, s.user_id, s.block_position, s.position
     `);
 
-    const bestByFriendExercise = new Map<string, number>();
-    const items: DashboardItem[] = [];
-
-    for (const row of getRows(result)) {
-      const reps = Number(row.reps);
-      const weight = Number(row.weight);
-      const estimated = weight * (1 + reps / 30);
-      if (!Number.isFinite(estimated) || reps <= 0 || weight <= 0) continue;
-
-      const key = `${row.friend_id}:${row.exercise_id}`;
-      const best = bestByFriendExercise.get(key) ?? 0;
-      const isPb = estimated > best;
-      if (isPb) bestByFriendExercise.set(key, estimated);
-
-      const completedAt = row.completed_at ? new Date(row.completed_at) : null;
-      if (!isPb || !completedAt || completedAt < cutoff) continue;
-
-      items.push({
+    return getRows(result).map(
+      (row): DashboardItem => ({
         type: DashboardItemType.FRIEND_PERSONAL_BEST,
         priority: 4,
-        occurredAt: completedAt,
+        occurredAt: new Date(row.completed_at),
         friend: {
-          id: row.friend_id,
+          id: row.user_id,
           username: row.username,
           avatarUrl: row.avatar_url,
         },
@@ -334,19 +324,15 @@ export class DashboardService {
         workout: {
           id: row.workout_id,
           name: row.workout_name,
-          completedAt,
+          completedAt: new Date(row.completed_at),
         },
         set: {
-          id: row.set_id,
-          weight,
-          reps,
-          estimatedOneRepMax: estimated,
+          id: row.id,
+          weight: Number(row.weight),
+          reps: Number(row.reps),
+          estimatedOneRepMax: Number(row.estimated),
         },
-      });
-    }
-
-    return items.sort(
-      (a, b) => toTimestamp(b.occurredAt) - toTimestamp(a.occurredAt),
+      }),
     );
   }
 
@@ -450,5 +436,5 @@ function getRows(result: any): any[] {
 }
 
 function toTimestamp(value: Date | null) {
-  return value ? new Date(value).getTime() : 0;
+  return value?.getTime() ?? 0;
 }

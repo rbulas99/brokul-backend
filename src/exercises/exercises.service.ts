@@ -1,3 +1,5 @@
+import { ExerciseHistorySetResponseDto } from "./dto/exercise-history-response.dto";
+import { scoredSets } from "../workouts/personal-bests";
 import { Injectable } from "@nestjs/common";
 import { and, asc, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
@@ -95,7 +97,7 @@ export class ExercisesService {
       AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
       ORDER BY w.completed_at DESC NULLS LAST,
         w.started_at DESC NULLS LAST,
-        w.created_at DESC
+        w.created_at DESC, w.id DESC
       LIMIT ${pagination.limit}
       OFFSET ${pagination.offset}
     `);
@@ -116,18 +118,39 @@ export class ExercisesService {
       AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
     `);
 
-    const items = await Promise.all(
-      getRows(workoutRows).map(async (workout) => ({
-        workoutId: workout.id,
-        workoutName: workout.name,
-        completedAt: workout.completed_at,
-        sets: await this.getExerciseSetsForWorkout(
-          currentUserId,
-          exerciseId,
-          workout.id,
-        ),
-      })),
-    );
+    const workouts = getRows(workoutRows);
+    const sets = workouts.length
+      ? await this.db.db.execute(sql`
+          SELECT * FROM (${scoredSets(sql`
+            wbe.user_id = ${currentUserId} AND wbe.exercise_id = ${exerciseId}
+          `)}) scored
+          WHERE workout_id IN (${sql.join(
+            workouts.map((w) => sql`${w.id}`),
+            sql`, `,
+          )})
+          ORDER BY block_position, position
+        `)
+      : [];
+    const byWorkout = new Map<string, ExerciseHistorySetResponseDto[]>();
+    for (const row of getRows(sets)) {
+      const group = byWorkout.get(row.workout_id) ?? [];
+      group.push({
+        id: row.id,
+        position: row.position,
+        reps: row.reps,
+        weight: row.weight === null ? null : Number(row.weight),
+        durationSeconds: row.duration_seconds,
+        isWarming: row.is_warming,
+        isPb: row.is_pb,
+      });
+      byWorkout.set(row.workout_id, group);
+    }
+    const items = workouts.map((workout) => ({
+      workoutId: workout.id,
+      workoutName: workout.name,
+      completedAt: workout.completed_at,
+      sets: byWorkout.get(workout.id) ?? [],
+    }));
 
     return {
       items,
@@ -202,8 +225,8 @@ export class ExercisesService {
           AND wbe.user_id = u.id
           AND wbe.exercise_id = ${exerciseId}
         JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
-        WHERE wes.weight IS NOT NULL
-        AND wes.reps IS NOT NULL
+        WHERE NOT wes.is_warming
+        AND wes.weight > 0
         AND wes.reps > 0
       ),
       best_per_user AS (
@@ -354,69 +377,6 @@ export class ExercisesService {
     return rows[0];
   }
 
-  private async getExerciseSetsForWorkout(
-    currentUserId: string,
-    exerciseId: string,
-    workoutId: string,
-  ) {
-    const result = await this.db.db.execute(sql`
-      SELECT
-        w.id AS workout_id,
-        wes.id,
-        wes.position,
-        wes.reps,
-        wes.weight,
-        wes.duration_seconds,
-        wes.is_warming,
-        wb.position AS block_position,
-        w.completed_at,
-        w.started_at,
-        w.created_at
-      FROM workouts w
-      JOIN workout_blocks wb ON wb.workout_id = w.id
-      JOIN workout_block_exercises wbe
-        ON wbe.block_id = wb.id
-        AND wbe.user_id = ${currentUserId}
-        AND wbe.exercise_id = ${exerciseId}
-      JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
-      WHERE w.status = ${WorkoutStatus.COMPLETED}
-      AND wes.reps IS NOT NULL
-      AND wes.weight IS NOT NULL
-      AND wes.is_warming = false
-      ORDER BY w.completed_at ASC NULLS LAST,
-        w.started_at ASC NULLS LAST,
-        w.created_at ASC,
-        wb.position ASC,
-        wes.position ASC
-    `);
-
-    let best = 0;
-    const setsByWorkout = new Map<string, any[]>();
-    for (const row of getRows(result)) {
-      const estimated = row.is_warming
-        ? null
-        : estimatedOneRepMax(row.reps, row.weight);
-      const isPb = estimated !== null && estimated > best;
-      if (isPb) best = estimated as number;
-
-      const set = {
-        id: row.id,
-        position: row.position,
-        reps: row.reps === null ? null : Number(row.reps),
-        weight: row.weight === null ? null : Number(row.weight),
-        durationSeconds:
-          row.duration_seconds === null ? null : Number(row.duration_seconds),
-        isWarming: row.is_warming,
-        isPb,
-      };
-      const workoutSets = setsByWorkout.get(String(row.workout_id)) ?? [];
-      workoutSets.push(set);
-      setsByWorkout.set(String(row.workout_id), workoutSets);
-    }
-
-    return setsByWorkout.get(workoutId) ?? [];
-  }
-
   private buildFilters(query: ListExercisesDto, includeRemoved: boolean) {
     const conditions = [];
 
@@ -466,16 +426,4 @@ export class ExercisesService {
 
 function getRows(result: any): any[] {
   return Array.isArray(result) ? result : (result.rows ?? []);
-}
-
-function estimatedOneRepMax(
-  reps: number | string | null,
-  weight: number | string | null,
-) {
-  if (reps === null || weight === null) return null;
-  const parsedReps = Number(reps);
-  const parsedWeight = Number(weight);
-  if (!Number.isFinite(parsedReps) || parsedReps <= 0) return null;
-  if (!Number.isFinite(parsedWeight) || parsedWeight <= 0) return null;
-  return parsedWeight * (1 + parsedReps / 30);
 }
