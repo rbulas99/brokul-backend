@@ -211,6 +211,7 @@ export class DashboardService {
         u.id AS friend_id,
         u.username,
         u.avatar_url,
+        u.show_workout_names_to_friends,
         w.id,
         w.name,
         w.completed_at
@@ -242,7 +243,9 @@ export class DashboardService {
           },
           workout: {
             id: row.id,
-            name: row.name,
+            name: row.show_workout_names_to_friends
+              ? row.workout_name
+              : "Trening",
             completedAt: row.completed_at,
           },
         }) as DashboardItem,
@@ -255,6 +258,7 @@ export class DashboardService {
         u.id AS friend_id,
         u.username,
         u.avatar_url,
+        u.show_workout_names_to_friends,
         e.id AS exercise_id,
         e.name_pl,
         e.name_en,

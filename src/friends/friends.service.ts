@@ -1,10 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { and, eq, or, sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
-import {
-  friendships,
-  userWeights,
-} from "../database/schema";
+import { friendships, userWeights } from "../database/schema";
 import { UsersService } from "../users/users.service";
 import { AppException } from "../common/errors/app.exception";
 import { ErrorCode } from "../common/errors/error-codes";
@@ -193,7 +190,8 @@ export class FriendsService {
         u.username,
         u.bio,
         u.avatar_url,
-        u.height_cm
+        u.height_cm,
+        u.show_workout_names_to_friends
       FROM friendships f
       JOIN users u ON u.id = CASE
         WHEN f.sender_id = ${currentUserId} THEN f.receiver_id
@@ -209,7 +207,10 @@ export class FriendsService {
 
     const [weightHistory, recentWorkouts] = await Promise.all([
       this.getFriendWeightHistory(friendUserId),
-      this.getFriendRecentWorkouts(friendUserId),
+      this.getFriendRecentWorkouts(
+        friendUserId,
+        Boolean(friend.show_workout_names_to_friends),
+      ),
     ]);
 
     return {
@@ -218,6 +219,7 @@ export class FriendsService {
       bio: friend.bio,
       avatarUrl: friend.avatar_url,
       heightCm: friend.height_cm,
+      showWorkoutNamesToFriends: friend.show_workout_names_to_friends,
       weightHistory,
       recentWorkouts,
     };
@@ -351,7 +353,10 @@ export class FriendsService {
     }));
   }
 
-  private async getFriendRecentWorkouts(friendUserId: string) {
+  private async getFriendRecentWorkouts(
+    friendUserId: string,
+    showWorkoutNamesToFriends: boolean,
+  ) {
     const result = await this.db.db.execute(sql`
       SELECT
         w.id,
@@ -366,14 +371,15 @@ export class FriendsService {
         AND wp.user_id = ${friendUserId}
       LEFT JOIN workout_blocks wb ON wb.workout_id = w.id
       WHERE w.status <> ${WorkoutStatus.REMOVED}
+      ${showWorkoutNamesToFriends ? sql`AND w.name IS NOT NULL` : sql``}
       GROUP BY w.id
       ORDER BY COALESCE(w.completed_at, w.started_at, w.created_at) DESC
       LIMIT 3
     `);
 
-    return getRows(result).map((row) => ({
+    return getRows(result).map((row, index) => ({
       id: row.id,
-      name: row.name,
+      name: showWorkoutNamesToFriends ? row.name : `Trening ${index + 1}`,
       status: row.status,
       startedAt: row.started_at,
       completedAt: row.completed_at,
@@ -421,7 +427,7 @@ export class FriendsService {
 }
 
 function getRows(result: any): any[] {
-  return Array.isArray(result) ? result : result.rows ?? [];
+  return Array.isArray(result) ? result : (result.rows ?? []);
 }
 
 function toUserPreview(row: any): UserPreview {

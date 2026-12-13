@@ -180,6 +180,7 @@ export class ExercisesService {
         SELECT
           u.id AS user_id,
           u.username,
+          u.show_workout_names_to_friends,
           w.id AS workout_id,
           w.name AS workout_name,
           w.completed_at,
@@ -207,7 +208,7 @@ export class ExercisesService {
       ),
       best_per_user AS (
         SELECT DISTINCT ON (user_id)
-          user_id, username, workout_id, workout_name, completed_at, reps, weight,
+          user_id, username, show_workout_names_to_friends, workout_id, workout_name, completed_at, reps, weight,
           ROUND(one_rep_max, 2) AS one_rep_max,
           ROUND(points, 2) AS points
         FROM scored_sets
@@ -225,6 +226,7 @@ export class ExercisesService {
       SELECT
         user_id,
         username,
+        show_workout_names_to_friends,
         workout_id,
         workout_name,
         completed_at,
@@ -245,7 +247,10 @@ export class ExercisesService {
       weight: Number(row.weight),
       reps: Number(row.reps),
       workoutId: row.workout_id,
-      workoutName: row.workout_name,
+      workoutName:
+        row.user_id === currentUserId || row.show_workout_names_to_friends
+          ? row.workout_name
+          : "Trening",
       completedAt: row.completed_at,
     }));
   }

@@ -86,4 +86,7 @@ export class FriendProfileResponseDto extends FriendPreviewDto {
 
   @ApiProperty({ type: FriendRecentWorkoutResponseDto, isArray: true })
   recentWorkouts: FriendRecentWorkoutResponseDto[];
+
+  @ApiProperty({ example: true })
+  showWorkoutNamesToFriends: boolean;
 }

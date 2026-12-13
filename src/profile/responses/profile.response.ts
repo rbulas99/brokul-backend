@@ -34,4 +34,7 @@ export class ProfileResponseDto {
 
   @ApiProperty({ format: "date-time" })
   updatedAt: Date;
+
+  @ApiProperty({ example: true })
+  showWorkoutNamesToFriends: boolean;
 }

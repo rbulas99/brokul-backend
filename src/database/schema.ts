@@ -25,6 +25,9 @@ export const users = pgTable("users", {
   bio: text("bio"),
   avatarUrl: text("avatar_url"),
   avatarUpdatedAt: timestamp("avatar_updated_at"),
+  showWorkoutNamesToFriends: booleanCol("show_workout_names_to_friends")
+    .default(true)
+    .notNull(),
   heightCm: integer("height_cm"),
   wilksCategory: varchar("wilks_category", {
     length: 6,

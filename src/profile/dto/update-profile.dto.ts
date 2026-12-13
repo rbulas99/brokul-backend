@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsOptional,
@@ -38,4 +39,17 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsEnum(WilksCategory)
   wilksCategory?: WilksCategory | null;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  isPublicProfile?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: "Whether friends can see custom workout names.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  showWorkoutNamesToFriends?: boolean;
 }

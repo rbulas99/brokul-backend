@@ -50,6 +50,8 @@ export class ProfileService {
       updatePayload.heightCm = dto.heightCm ?? null;
     if (dto.wilksCategory !== undefined)
       updatePayload.wilksCategory = dto.wilksCategory;
+    if (dto.showWorkoutNamesToFriends !== undefined)
+      updatePayload.showWorkoutNamesToFriends = dto.showWorkoutNamesToFriends;
 
     try {
       const [updated] = await this.db.db
@@ -205,6 +207,7 @@ function toProfileResponse(user: UserRecord) {
     isAdmin: user.isAdmin,
     bio: user.bio,
     avatarUrl: user.avatarUrl,
+    showWorkoutNamesToFriends: user.showWorkoutNamesToFriends,
     heightCm: user.heightCm,
     wilksCategory: user.wilksCategory,
     createdAt: user.createdAt,
