@@ -1,4 +1,5 @@
 import { ExerciseHistorySetResponseDto } from "./dto/exercise-history-response.dto";
+import { historySummaryColumns, toHistorySummary } from "../workouts/history-summary";
 import { scoredSets } from "../workouts/personal-bests";
 import { Injectable } from "@nestjs/common";
 import { and, asc, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
@@ -78,29 +79,35 @@ export class ExercisesService {
     const pagination = normalizePagination(query);
 
     const workoutRows = await this.db.db.execute(sql`
-      SELECT DISTINCT
-        w.id,
-        w.name,
-        w.completed_at,
-        w.started_at,
-        w.created_at
-      FROM workouts w
-      JOIN workout_participants wp
-        ON wp.workout_id = w.id
-        AND wp.user_id = ${currentUserId}
-      JOIN workout_blocks wb ON wb.workout_id = w.id
-      JOIN workout_block_exercises wbe
-        ON wbe.block_id = wb.id
-        AND wbe.user_id = ${currentUserId}
-        AND wbe.exercise_id = ${exerciseId}
-      JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
-      WHERE w.status = ${WorkoutStatus.COMPLETED}
-      AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
-      ORDER BY w.completed_at DESC NULLS LAST,
-        w.started_at DESC NULLS LAST,
+      WITH page AS (
+        SELECT DISTINCT
+          w.id,
+          w.name,
+          w.completed_at,
+          w.started_at,
+          w.created_at
+        FROM workouts w
+        JOIN workout_participants wp
+          ON wp.workout_id = w.id
+          AND wp.user_id = ${currentUserId}
+        JOIN workout_blocks wb ON wb.workout_id = w.id
+        JOIN workout_block_exercises wbe
+          ON wbe.block_id = wb.id
+          AND wbe.user_id = ${currentUserId}
+          AND wbe.exercise_id = ${exerciseId}
+        JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
+        WHERE w.status = ${WorkoutStatus.COMPLETED}
+        AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
+        ORDER BY w.completed_at DESC NULLS LAST,
+          w.started_at DESC NULLS LAST,
+          w.created_at DESC, w.id DESC
+        LIMIT ${pagination.limit}
+        OFFSET ${pagination.offset}
+      )
+      SELECT w.*, ${historySummaryColumns(currentUserId)}
+      FROM page w
+      ORDER BY w.completed_at DESC NULLS LAST, w.started_at DESC NULLS LAST,
         w.created_at DESC, w.id DESC
-      LIMIT ${pagination.limit}
-      OFFSET ${pagination.offset}
     `);
 
     const totalResult = await this.db.db.execute(sql`
@@ -149,7 +156,7 @@ export class ExercisesService {
     const items = workouts.map((workout) => ({
       workoutId: workout.id,
       workoutName: workout.name,
-      completedAt: workout.completed_at,
+      ...toHistorySummary(workout),
       sets: byWorkout.get(workout.id) ?? [],
     }));
 

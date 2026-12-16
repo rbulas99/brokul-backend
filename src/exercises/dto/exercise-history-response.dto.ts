@@ -1,3 +1,4 @@
+import { WorkoutHistorySummaryDto } from "../../workouts/responses/workout-list-item.response";
 import { ApiProperty } from "@nestjs/swagger";
 
 export class ExerciseHistorySetResponseDto {
@@ -27,15 +28,12 @@ export class ExerciseHistorySetResponseDto {
   isPb: boolean;
 }
 
-export class ExerciseHistoryResponseDto {
+export class ExerciseHistoryResponseDto extends WorkoutHistorySummaryDto {
   @ApiProperty({ format: "uuid" })
   workoutId: string;
 
   @ApiProperty({ example: "Push day" })
   workoutName: string;
-
-  @ApiProperty({ format: "date-time", nullable: true })
-  completedAt: Date | null;
 
   @ApiProperty({ type: ExerciseHistorySetResponseDto, isArray: true })
   sets: ExerciseHistorySetResponseDto[];

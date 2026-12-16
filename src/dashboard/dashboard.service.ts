@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { sql } from "drizzle-orm";
+import { AppException } from "../common/errors/app.exception";
+import { ErrorCode } from "../common/errors/error-codes";
 import { avatarPath } from "../common/avatar";
 import type { ExerciseRankingResponseDto } from "../exercises/dto/exercise-ranking-response.dto";
 import { DatabaseService } from "../database/database.service";
@@ -15,7 +17,7 @@ import {
 } from "../common/pagination/pagination";
 import { ListDashboardDto } from "./dto/list-dashboard.dto";
 import { BODY_PARTS } from "../exercises/body-part";
-import { DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
+import { LiveWorkoutDto, DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
 
 const RECENCY_DAYS = 30;
 const RANKING_INTERVAL = 5;
@@ -36,6 +38,7 @@ type DashboardItem = {
     namePl: string;
     nameEn: string;
   };
+  liveWorkout?: LiveWorkoutDto;
   workout?: {
     id: string;
     name: string;
@@ -154,6 +157,65 @@ export class DashboardService {
     return { today: rows[0].today, days: Array.from(days.values()) };
   }
 
+  async preview(currentUserId: string, workoutId: string): Promise<LiveWorkoutDto> {
+    const [workout] = await this.activeWorkouts(currentUserId, workoutId);
+    if (!workout) throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
+    return workout;
+  }
+
+  private async activeWorkouts(currentUserId: string, workoutId?: string): Promise<LiveWorkoutDto[]> {
+    // Scope the preview to the same friend and active session in a single database snapshot.
+    const exercises = workoutId ? sql`(
+      SELECT coalesce(json_agg(json_build_object(
+        'id', a.id, 'namePl', e.name_pl, 'nameEn', e.name_en,
+        'sets', (
+          SELECT coalesce(json_agg(json_build_object(
+            'id', s.id, 'position', s.position, 'reps', s.reps, 'weight', s.weight,
+            'durationSeconds', s.duration_seconds, 'isWarming', s.is_warming
+          ) ORDER BY s.position, s.id), '[]')
+          FROM workout_exercise_sets s
+          WHERE s.workout_block_exercise_id = a.id AND NOT s.is_prefilled
+            AND num_nonnulls(s.reps, s.weight, s.duration_seconds) > 0
+        )
+      ) ORDER BY b.position, a.id), '[]')
+      FROM workout_blocks b
+      JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = u.id
+      JOIN exercises e ON e.id = a.exercise_id
+      WHERE b.workout_id = w.id
+    )` : sql`NULL`;
+    const result = await this.db.db.execute(sql`
+      SELECT w.id, w.name, w.started_at, u.id AS user_id, u.username, u.avatar_url,
+        owner.show_workout_names_to_friends AND u.show_workout_names_to_friends AS show_name,
+        ${exercises} AS exercises
+      FROM workouts w
+      JOIN users owner ON owner.id = w.created_by
+      JOIN workout_participants p ON p.workout_id = w.id
+      JOIN users u ON u.id = p.user_id
+      WHERE w.status = ${WorkoutStatus.ACTIVE}
+        ${workoutId ? sql`AND w.id = ${workoutId}` : sql``}
+        AND EXISTS (
+          SELECT 1 FROM friendships f WHERE f.status = ${FriendshipStatus.ACCEPTED}
+            AND ((f.sender_id = ${currentUserId} AND f.receiver_id = u.id)
+              OR (f.receiver_id = ${currentUserId} AND f.sender_id = u.id))
+        )
+      ORDER BY w.started_at DESC NULLS LAST, w.id, u.username, u.id
+    `);
+    const workouts = new Map<string, LiveWorkoutDto>();
+    for (const row of getRows(result)) {
+      let workout = workouts.get(row.id);
+      if (!workout) {
+        workout = { id: row.id, name: row.name, startedAt: row.started_at, participants: [] };
+        workouts.set(row.id, workout);
+      }
+      if (!row.show_name) workout.name = "Trening";
+      workout.participants.push({
+        id: row.user_id, username: row.username, avatarUrl: avatarPath(row.avatar_url),
+        ...(workoutId ? { exercises: row.exercises } : {}),
+      });
+    }
+    return Array.from(workouts.values());
+  }
+
   async list(
     currentUserId: string,
     query: ListDashboardDto,
@@ -162,8 +224,9 @@ export class DashboardService {
     const now = new Date(Date.now());
     const cutoff = new Date(now.getTime() - RECENCY_DAYS * 86_400_000);
 
-    const [avatars, rankings, workouts, personalBests, weeklySummaries] =
+    const [active, avatars, rankings, workouts, personalBests, weeklySummaries] =
       await Promise.all([
+        this.activeWorkouts(currentUserId),
         this.getRecentAvatarUpdates(currentUserId, cutoff),
         this.getDailyRankings(currentUserId, cutoff),
         this.getRecentCompletedWorkouts(currentUserId, cutoff),
@@ -186,7 +249,13 @@ export class DashboardService {
     const items: DashboardItem[] = [];
     const lastBest = new Map<string, number>();
     let nextRanking = 0;
-    for (const event of events) {
+    const liveCards: DashboardItem[] = active.map(liveWorkout => ({
+      type: DashboardItemType.FRIEND_WORKOUT_ACTIVE,
+      liveWorkout,
+      occurredAt: liveWorkout.startedAt,
+      priority: 0,
+    }));
+    for (const event of [...liveCards, ...events]) {
       if (event.type === DashboardItemType.FRIEND_PERSONAL_BEST) {
         const previous = lastBest.get(event.friend.id);
         if (previous !== undefined && items.length - previous < PERSONAL_BEST_INTERVAL) continue;

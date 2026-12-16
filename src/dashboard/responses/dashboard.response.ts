@@ -5,6 +5,7 @@ import { ExerciseRankingResponseDto } from "../../exercises/dto/exercise-ranking
 export enum DashboardItemType {
   FRIEND_AVATAR_UPDATED = "friendAvatarUpdated",
   EXERCISE_RANKING = "exerciseRanking",
+  FRIEND_WORKOUT_ACTIVE = "friendWorkoutActive",
   FRIEND_WORKOUT_COMPLETED = "friendWorkoutCompleted",
   FRIEND_PERSONAL_BEST = "friendPersonalBest",
   RADAR = "radar",
@@ -51,6 +52,32 @@ export class DashboardExerciseDto {
 
   @ApiProperty({ example: "Barbell Bench Press" })
   nameEn: string;
+}
+
+export class LiveSetDto {
+  @ApiProperty() id: string;
+  @ApiProperty() position: number;
+  @ApiProperty({ type: Number, nullable: true }) reps: number | null;
+  @ApiProperty({ type: Number, nullable: true }) weight: number | null;
+  @ApiProperty({ type: Number, nullable: true }) durationSeconds: number | null;
+  @ApiProperty() isWarming: boolean;
+}
+
+export class LiveExerciseDto extends DashboardExerciseDto {
+  @ApiProperty({ type: [LiveSetDto] })
+  sets: LiveSetDto[];
+}
+
+export class LiveParticipantDto extends DashboardFriendDto {
+  @ApiPropertyOptional({ type: [LiveExerciseDto], description: "Recorded sets, only included in preview." })
+  exercises?: LiveExerciseDto[];
+}
+
+export class LiveWorkoutDto {
+  @ApiProperty({ format: "uuid" }) id: string;
+  @ApiProperty() name: string;
+  @ApiProperty({ type: String, format: "date-time", nullable: true }) startedAt: Date | null;
+  @ApiProperty({ type: [LiveParticipantDto] }) participants: LiveParticipantDto[];
 }
 
 export class DashboardWorkoutDto {
@@ -126,6 +153,9 @@ export class DashboardItemResponseDto {
 
   @ApiPropertyOptional({ type: DashboardExerciseDto })
   exercise?: DashboardExerciseDto;
+
+  @ApiPropertyOptional({ type: LiveWorkoutDto })
+  liveWorkout?: LiveWorkoutDto;
 
   @ApiPropertyOptional({ type: DashboardWorkoutDto })
   workout?: DashboardWorkoutDto;

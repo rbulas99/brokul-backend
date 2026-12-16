@@ -2,7 +2,29 @@ import { ApiProperty } from "@nestjs/swagger";
 import { WorkoutStatus } from "../workout-status";
 import { WorkoutUserResponseDto } from "./workout.response";
 
-export class WorkoutListItemResponseDto {
+export class WorkoutHistoryParticipantDto extends WorkoutUserResponseDto {
+  @ApiProperty({ example: "/assets/default-avatar.png" })
+  avatarUrl: string;
+}
+
+export class WorkoutHistorySummaryDto {
+  @ApiProperty({ nullable: true, format: "date-time" })
+  startedAt: Date | null;
+
+  @ApiProperty({ nullable: true, format: "date-time" })
+  completedAt: Date | null;
+
+  @ApiProperty({ type: WorkoutHistoryParticipantDto, isArray: true })
+  participants: WorkoutHistoryParticipantDto[];
+
+  @ApiProperty({ type: Number, nullable: true, example: 3600 })
+  durationSeconds: number | null;
+
+  @ApiProperty({ example: 4, description: "Distinct exercises with recorded sets for the current user" })
+  exerciseCount: number;
+}
+
+export class WorkoutListItemResponseDto extends WorkoutHistorySummaryDto {
   @ApiProperty({ format: "uuid" })
   id: string;
 
@@ -11,15 +33,6 @@ export class WorkoutListItemResponseDto {
 
   @ApiProperty({ enum: WorkoutStatus, example: WorkoutStatus.ACTIVE })
   status: WorkoutStatus;
-
-  @ApiProperty({ nullable: true, format: "date-time" })
-  startedAt: Date | null;
-
-  @ApiProperty({ nullable: true, format: "date-time" })
-  completedAt: Date | null;
-
-  @ApiProperty({ type: WorkoutUserResponseDto, isArray: true })
-  participants: WorkoutUserResponseDto[];
 
   @ApiProperty({ example: 4 })
   blocksCount: number;

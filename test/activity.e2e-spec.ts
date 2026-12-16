@@ -724,4 +724,81 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     const added = await templates.addExercises(viewer, manual.id, [{ exerciseId: lift, setsCount: 6 }]);
     expect(added[0].setsCount).toBe(6);
   });
+
+  it("returns workout dates, duration, participant avatars and distinct personal exercises in both histories", async () => {
+    const id = await workout(friend, "Shared training", 0);
+    const press = await insert(
+      "INSERT INTO exercises(name_pl,name_en,body_part) VALUES ('history press','history press','CHEST')",
+    );
+    const empty = await insert(
+      "INSERT INTO exercises(name_pl,name_en,body_part) VALUES ('history empty','history empty','BACK')",
+    );
+    await pool.query("UPDATE users SET avatar_url='/uploads/avatars/viewer.jpg' WHERE id=$1", [viewer]);
+    await insert("INSERT INTO workout_participants(workout_id,user_id) VALUES ($1,$2)", id, viewer);
+    for (const [index, exerciseId] of [press, lift, press, empty].entries()) {
+      const row = await block(id, exerciseId, index + 1);
+      await insert("INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps) VALUES ($1,1,$2)",
+        row.assignment, exerciseId === empty ? null : 8);
+      if (exerciseId === empty) {
+        const partner = await insert(
+          "INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)",
+          row.blockId, viewer, empty,
+        );
+        await insert("INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps) VALUES ($1,1,6)", partner);
+      }
+    }
+    const result = await exercises.history(friend, press, { page: 1, limit: 1 });
+    expect(result.meta.totalCount).toBe(1);
+    const entry = result.items[0];
+    expect(entry.sets).toHaveLength(2);
+    expect(entry).toMatchObject({ workoutId: id, durationSeconds: 3600, exerciseCount: 2 });
+    expect(new Date(entry.completedAt).getTime() - new Date(entry.startedAt).getTime()).toBe(3600000);
+    expect(entry.participants).toHaveLength(2);
+    expect(entry.participants).toEqual(expect.arrayContaining([
+      { id: viewer, username: "viewer", avatarUrl: "/uploads/avatars/viewer.jpg" },
+      { id: friend, username: "friend", avatarUrl: "/assets/default-avatar.png" },
+    ]));
+    const list = await workouts.list(friend, { limit: 100 });
+    expect(list.items.find(item => item.id === id)).toMatchObject({
+      exerciseCount: 2, blocksCount: 4, participants: entry.participants, durationSeconds: 3600,
+    });
+    await pool.query("UPDATE workouts SET started_at=NULL WHERE id=$1", [id]);
+    expect((await exercises.history(friend, press, {})).items[0].durationSeconds).toBeNull();
+  });
+
+  it("groups active friends and rechecks access on each read-only preview", async () => {
+    const user = (name: string) => insert(
+      "INSERT INTO users(username,username_ci,email,email_ci,password_hash) VALUES ($1::text,$1::text,$1::text,$1::text,'x')", name,
+    );
+    const me = await user("watcher");
+    const buddy = await user("buddyLive");
+    const pending = await user("pendingLive");
+    await pool.query(`INSERT INTO friendships(sender_id,receiver_id,status)
+      VALUES ($1,$2,'ACCEPTED'),($3,$1,'ACCEPTED'),($1,$4,'PENDING')`, [me, friend, buddy, pending]);
+    const id = await workout(friend, "secret", null);
+    await pool.query("UPDATE users SET show_workout_names_to_friends=false WHERE id=$1", [friend]);
+    await pool.query("INSERT INTO workout_participants(workout_id,user_id) VALUES ($1,$2),($1,$3)", [id, buddy, pending]);
+    const { assignment } = await block(id, lift);
+    const feed = await dashboard.list(me, {});
+    const cards = feed.items.filter(item => item.liveWorkout?.id === id);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      type: "friendWorkoutActive", liveWorkout: { name: "Trening", participants: [{ id: buddy }, { id: friend }] },
+    });
+    expect(cards[0].liveWorkout.participants[1]).not.toHaveProperty("exercises");
+    expect(feed.items.slice(2, 4).map(item => item.type)).toEqual(["radar", "teamCalendar"]);
+    expect((await dashboard.preview(me, id)).participants[1].exercises[0].sets).toEqual([]);
+    await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,weight,is_prefilled)
+      VALUES ($1,1,6,42.5,false),($1,2,6,42.5,true)`, [assignment]);
+    expect((await dashboard.preview(me, id)).participants).toMatchObject([
+      { id: buddy, exercises: [] }, { id: friend, exercises: [{ sets: [{ reps: 6, weight: 42.5 }] }] },
+    ]);
+    await pool.query("DELETE FROM friendships WHERE sender_id=$1 AND receiver_id=$2", [me, friend]);
+    expect((await dashboard.preview(me, id)).participants).toMatchObject([{ id: buddy }]);
+    await pool.query("DELETE FROM friendships WHERE sender_id=$1 AND receiver_id=$2", [buddy, me]);
+    await expect(dashboard.preview(me, id)).rejects.toMatchObject({ status: 404 });
+    await pool.query("UPDATE workouts SET status='COMPLETED', completed_at=now() WHERE id=$1", [id]);
+    await expect(dashboard.preview(viewer, id)).rejects.toMatchObject({ status: 404 });
+    expect((await dashboard.list(viewer, {})).items.some(item => item.liveWorkout?.id === id)).toBe(false);
+  });
 });

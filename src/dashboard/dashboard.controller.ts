@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { Controller, Get, Header, Param, ParseUUIDPipe, Query, Req, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
 import {
   ApiBearerAuth,
@@ -15,7 +15,7 @@ import {
 } from "../common/pagination/pagination";
 import { DashboardService } from "./dashboard.service";
 import { ListDashboardDto } from "./dto/list-dashboard.dto";
-import { DashboardItemResponseDto } from "./responses/dashboard.response";
+import { DashboardItemResponseDto, LiveWorkoutDto } from "./responses/dashboard.response";
 
 @ApiTags("Dashboard")
 @ApiBearerAuth()
@@ -24,7 +24,15 @@ import { DashboardItemResponseDto } from "./responses/dashboard.response";
 export class DashboardController {
   constructor(private readonly dashboard: DashboardService) {}
 
-  @ApiOperation({ summary: "List activity, weekly summaries, body part radar (third) and team calendar (fourth)" })
+  @Get("workouts/:id/preview")
+  @Header("Cache-Control", "private, no-store")
+  @ApiOperation({ summary: "Preview friends' recorded sets in an active workout" })
+  @ApiOkResponse({ type: LiveWorkoutDto })
+  preview(@Req() req: any, @Param("id", ParseUUIDPipe) id: string) {
+    return this.dashboard.preview(req.user.id, id);
+  }
+
+  @ApiOperation({ summary: "List live workouts, activity, weekly summaries, body part radar (third) and team calendar (fourth)" })
   @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
   @ApiQuery({ name: "limit", required: false, type: Number, example: 20 })
   @ApiOkResponse({ type: DashboardItemResponseDto, isArray: true })

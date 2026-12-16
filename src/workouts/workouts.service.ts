@@ -31,6 +31,7 @@ import { ListWorkoutsDto } from "./dto/list-workouts.dto";
 import { UpdateWorkoutNoteDto, WorkoutNoteResponseDto } from "./dto/workout-note.dto";
 import { WorkoutSetDto } from "./dto/workout-set.dto";
 import type { WorkoutBlockExerciseResponseDto } from "./responses/workout.response";
+import { historySummaryColumns, toHistorySummary } from "./history-summary";
 import { scoredSets } from "./personal-bests";
 import { WorkoutStatus } from "./workout-status";
 
@@ -148,22 +149,15 @@ export class WorkoutsService {
       : sql``;
 
     const result = await this.db.db.execute(sql`
-      SELECT
-        w.id,
-        w.name,
-        w.status,
-        w.started_at,
-        w.completed_at,
-        COALESCE(COUNT(DISTINCT wb.id), 0)::int AS blocks_count
+      SELECT w.id, w.name, w.status, w.started_at, w.completed_at,
+        (SELECT count(*)::int FROM workout_blocks b WHERE b.workout_id = w.id) AS blocks_count,
+        ${historySummaryColumns(currentUserId)}
       FROM workouts w
       JOIN workout_participants current_wp
-        ON current_wp.workout_id = w.id
-        AND current_wp.user_id = ${currentUserId}
-      LEFT JOIN workout_blocks wb ON wb.workout_id = w.id
+        ON current_wp.workout_id = w.id AND current_wp.user_id = ${currentUserId}
       WHERE w.status <> ${WorkoutStatus.REMOVED}
       ${statusFilter}
-      GROUP BY w.id
-      ORDER BY w.started_at DESC NULLS LAST
+      ORDER BY w.started_at DESC NULLS LAST, w.id DESC
       LIMIT ${pagination.limit}
       OFFSET ${pagination.offset}
     `);
@@ -178,17 +172,13 @@ export class WorkoutsService {
       ${statusFilter}
     `);
 
-    const items = await Promise.all(
-      getRows(result).map(async (row) => ({
-        id: row.id,
-        name: row.name,
-        status: row.status,
-        startedAt: row.started_at,
-        completedAt: row.completed_at,
-        participants: await this.getParticipants(row.id),
-        blocksCount: Number(row.blocks_count ?? 0),
-      })),
-    );
+    const items = getRows(result).map(row => ({
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      ...toHistorySummary(row),
+      blocksCount: row.blocks_count,
+    }));
     const totalCount = Number(getRows(totalResult)[0]?.total_count ?? 0);
 
     return {
