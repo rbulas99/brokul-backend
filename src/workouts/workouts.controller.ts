@@ -99,12 +99,12 @@ export class WorkoutsController {
     return this.workouts.getActive(req.user.id);
   }
 
-  @ApiOperation({ summary: "Get collaborative workout details" })
+  @ApiOperation({ summary: "Get workout details or a read-only friend preview" })
   @ApiParam({ name: "id", format: "uuid" })
   @ApiOkResponse({ type: WorkoutResponseDto })
   @Get(":id")
   async get(@Req() req: any, @Param("id") id: string) {
-    return this.workouts.getById(req.user.id, id);
+    return this.workouts.getById(req.user.id, id, "preview");
   }
 
   @ApiOperation({ summary: "Add a workout round with empty sets for each participant" })

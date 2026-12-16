@@ -788,6 +788,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     expect(cards[0].liveWorkout.participants[1]).not.toHaveProperty("exercises");
     expect(feed.items.slice(2, 4).map(item => item.type)).toEqual(["radar", "teamCalendar"]);
     const initial = await dashboard.preview(me, id);
+    await expect(workouts.getById(me, id)).rejects.toMatchObject({ status: 403 });
+    expect((await workouts.getById(me, id, "preview")).name).toBe("se****");
     expect(initial.name).toBe("se****");
     expect(initial.participants[1].exercises[0].sets).toEqual([]);
     await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,weight,is_prefilled)
@@ -799,8 +801,18 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     expect((await dashboard.preview(me, id)).participants).toMatchObject([{ id: buddy }]);
     await pool.query("DELETE FROM friendships WHERE sender_id=$1 AND receiver_id=$2", [buddy, me]);
     await expect(dashboard.preview(me, id)).rejects.toMatchObject({ status: 404 });
+    await expect(workouts.getById(me, id, "preview")).rejects.toMatchObject({ status: 403 });
     await pool.query("UPDATE workouts SET status='COMPLETED', completed_at=now() WHERE id=$1", [id]);
     await expect(dashboard.preview(viewer, id)).rejects.toMatchObject({ status: 404 });
+    const details = await workouts.getById(viewer, id, "preview");
+    expect(details).toMatchObject({
+      name: "se****", participants: [{ id: friend }],
+      blocks: [{ exercises: [{ user: { id: friend }, previousSets: [], sets: [{ reps: 6 }] }] }],
+    });
+    expect(await workouts.getBlock(viewer, id, details.blocks[0].id)).toEqual(details.blocks[0]);
+    expect((await workouts.getById(friend, id, "preview")).name).toBe("secret");
+    await profile.updateProfile(friend, { showWorkoutNamesToFriends: true });
+    expect((await workouts.getById(viewer, id, "preview")).name).toBe("secret");
     expect((await dashboard.list(viewer, {})).items.some(item => item.liveWorkout?.id === id)).toBe(false);
   });
 });

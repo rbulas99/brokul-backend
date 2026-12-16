@@ -1,3 +1,4 @@
+import { maskWorkoutName } from "./workout-name";
 import { getWorkoutSource } from "./workout-source";
 import { canReadTemplate } from "../workout-templates/template-access";
 import { Injectable } from "@nestjs/common";
@@ -187,14 +188,43 @@ export class WorkoutsService {
     };
   }
 
-  async getById(currentUserId: string, workoutId: string) {
+  async getById(currentUserId: string, workoutId: string, access: "participant" | "preview" = "participant") {
     const workout = await this.findWorkout(workoutId);
     if (!workout || workout.status === WorkoutStatus.REMOVED) {
       throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
     }
-    await this.ensureParticipant(currentUserId, workoutId);
+    if (access === "participant") {
+      await this.ensureParticipant(currentUserId, workoutId);
+      return this.buildWorkoutResponse(workout);
+    }
+    const scope = await this.previewScope(currentUserId, workoutId);
+    return this.buildWorkoutResponse(
+      scope?.hidden ? { ...workout, name: maskWorkoutName(workout.name) } : workout,
+      scope?.friendIds,
+    );
+  }
 
-    return this.buildWorkoutResponse(workout);
+  private async previewScope(viewer: string, workoutId: string) {
+    if (await this.isParticipant(viewer, workoutId)) return undefined;
+    const result = await this.db.db.execute(sql`
+      SELECT u.id, u.show_workout_names_to_friends AND owner.show_workout_names_to_friends AS visible
+      FROM workout_participants p
+      JOIN workouts w ON w.id = p.workout_id
+      JOIN users owner ON owner.id = w.created_by
+      JOIN users u ON u.id = p.user_id
+      WHERE p.workout_id = ${workoutId} AND w.status <> ${WorkoutStatus.REMOVED}
+        AND EXISTS (
+          SELECT 1 FROM friendships f WHERE f.status = ${FriendshipStatus.ACCEPTED}
+            AND ((f.sender_id = ${viewer} AND f.receiver_id = p.user_id)
+              OR (f.receiver_id = ${viewer} AND f.sender_id = p.user_id))
+        )
+    `);
+    const friends = getRows(result);
+    if (!friends.length) throw new AppException(ErrorCode.WORKOUT_NOT_PARTICIPANT, 403);
+    return {
+      friendIds: new Set<string>(friends.map(row => row.id)),
+      hidden: friends.some(row => !row.visible),
+    };
   }
 
   async getSnapshot(workoutId: string) {
@@ -450,8 +480,8 @@ export class WorkoutsService {
     if (!workout || workout.status === WorkoutStatus.REMOVED) {
       throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
     }
-    await this.ensureParticipant(currentUserId, workoutId);
-    return this.getBlockResponse(workoutId, blockId);
+    const scope = await this.previewScope(currentUserId, workoutId);
+    return this.getBlockResponse(workoutId, blockId, scope?.friendIds);
   }
 
   async getNote(userId: string, workoutId: string, blockId: string) {
@@ -1002,15 +1032,16 @@ export class WorkoutsService {
       .where(eq(workoutParticipants.workoutId, workoutId));
   }
 
-  private async buildWorkoutResponse(workout: WorkoutRecord) {
-    const participants = await this.getParticipants(workout.id);
+  private async buildWorkoutResponse(workout: WorkoutRecord, friendIds?: Set<string>) {
+    const participants = (await this.getParticipants(workout.id))
+      .filter(person => !friendIds || friendIds.has(person.id));
     const blockRows = await this.db.db
       .select()
       .from(workoutBlocks)
       .where(eq(workoutBlocks.workoutId, workout.id))
       .orderBy(workoutBlocks.position);
 
-    const blocks = await this.getBlocks(workout.id, blockRows);
+    const blocks = await this.getBlocks(workout.id, blockRows, friendIds);
 
     return {
       id: workout.id,
@@ -1025,7 +1056,7 @@ export class WorkoutsService {
     };
   }
 
-  private async getBlockResponse(workoutId: string, blockId: string) {
+  private async getBlockResponse(workoutId: string, blockId: string, friendIds?: Set<string>) {
     const blockRows = await this.db.db
       .select()
       .from(workoutBlocks)
@@ -1039,11 +1070,12 @@ export class WorkoutsService {
     const block = blockRows[0];
     if (!block) throw new AppException(ErrorCode.WORKOUT_BLOCK_NOT_FOUND, 404);
 
-    const [response] = await this.getBlocks(workoutId, [block]);
+    const [response] = await this.getBlocks(workoutId, [block], friendIds);
+    if (!response) throw new AppException(ErrorCode.WORKOUT_BLOCK_NOT_FOUND, 404);
     return response;
   }
 
-  private async getBlocks(workoutId: string, blocks: WorkoutBlockRecord[]) {
+  private async getBlocks(workoutId: string, blocks: WorkoutBlockRecord[], friendIds?: Set<string>) {
     if (!blocks.length) return [];
     const blockIds = sql.join(
       blocks.map((block) => sql`${block.id}`),
@@ -1086,6 +1118,7 @@ export class WorkoutsService {
       Map<string, WorkoutBlockExerciseResponseDto>
     >();
     for (const row of getRows(result)) {
+      if (friendIds && !friendIds.has(row.user_id)) continue;
       const assignments =
         byBlock.get(row.block_id) ??
         new Map<string, WorkoutBlockExerciseResponseDto>();
@@ -1098,10 +1131,10 @@ export class WorkoutsService {
           },
           exercise: toExercisePreview(row),
           sets: [],
-          previousSets: previous.get(`${row.user_id}:${row.exercise_id}`) ?? [],
+          previousSets: friendIds ? [] : previous.get(`${row.user_id}:${row.exercise_id}`) ?? [],
         });
       }
-      if (row.set_id) {
+      if (row.set_id && !(friendIds && row.is_prefilled)) {
         assignments.get(row.user_id).sets.push(
           toSetResponse({
             id: row.set_id,
@@ -1119,7 +1152,7 @@ export class WorkoutsService {
       }
     }
 
-    return blocks.map((block) => ({
+    return blocks.filter(block => !friendIds || byBlock.has(block.id)).map((block) => ({
       id: block.id,
       position: block.position,
       exercises: Array.from(byBlock.get(block.id)?.values() ?? []),
