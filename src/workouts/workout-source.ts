@@ -8,6 +8,7 @@ type SourceBlock = {
   assignment_id: string;
   exercise_id: string;
   is_removed: boolean;
+  sets_count: number;
 };
 
 // Copy only one participant's exercises, never the entire group or its private notes.
@@ -21,7 +22,9 @@ export async function getWorkoutSource(
   const result = await db.execute<SourceBlock>(sql`
     SELECT CASE WHEN p.user_id = ${userId} OR u.show_workout_names_to_friends
              THEN w.name ELSE 'Trening' END AS name,
-           a.id AS assignment_id, a.exercise_id, e.is_removed
+           a.id AS assignment_id, a.exercise_id, e.is_removed,
+           (SELECT count(*)::int FROM workout_exercise_sets s
+            WHERE s.workout_block_exercise_id = a.id) AS sets_count
     FROM workouts w
     JOIN workout_participants p ON p.workout_id = w.id
     JOIN users u ON u.id = p.user_id

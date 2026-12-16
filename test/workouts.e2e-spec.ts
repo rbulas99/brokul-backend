@@ -155,7 +155,7 @@ describe("Workouts (e2e)", () => {
       squat.id,
       squat.id,
     ]);
-    expect(res.body.blocks[0].exercises[0].sets).toEqual([]);
+    expect(res.body.blocks[0].exercises[0].sets).toHaveLength(3);
   });
 
   it("rejects starting workout from someone else's template", async () => {
@@ -894,6 +894,20 @@ function createWorkoutsServiceMock() {
   let nextSet = 1;
   let templates: any[] = [];
 
+  function emptySets(setsCount: number) {
+    return Array.from({ length: setsCount }, (_, index) => ({
+      id: `77777777-7777-4777-8777-${String(nextSet++).padStart(12, "0")}`,
+      position: index + 1,
+      reps: null,
+      weight: null,
+      durationSeconds: null,
+      isWarming: false,
+      createdAt: now,
+      updatedAt: now,
+    }));
+  }
+
+
   return {
     reset: () => {
       rows = [];
@@ -942,7 +956,7 @@ function createWorkoutsServiceMock() {
         exercises: workout.participants.map((user: any) => ({
           user,
           exercise: getExercise(exerciseId),
-          sets: [],
+          sets: emptySets(3),
           previousSets: findPreviousSets(rows, workout, user.id, exerciseId),
         })),
       }));
@@ -1004,16 +1018,7 @@ function createWorkoutsServiceMock() {
         exercises: workout.participants.map((user: any) => ({
           user,
           exercise: getExercise(exerciseId),
-          sets: Array.from({ length: setsCount }, (_, index) => ({
-            id: `77777777-7777-4777-8777-${String(nextSet++).padStart(12, "0")}`,
-            position: index + 1,
-            reps: null,
-            weight: null,
-            durationSeconds: null,
-            isWarming: false,
-            createdAt: now,
-            updatedAt: now,
-          })),
+          sets: emptySets(setsCount),
           previousSets: findPreviousSets(rows, workout, user.id, exerciseId),
         })),
       };

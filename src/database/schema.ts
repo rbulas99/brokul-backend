@@ -139,6 +139,7 @@ export const workouts = pgTable(
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    isRepeat: booleanCol("is_repeat").default(false).notNull(),
     status: varchar("status", { length: 16 }).notNull(),
     startedAt: timestamp("started_at"),
     completedAt: timestamp("completed_at"),
@@ -283,6 +284,7 @@ export const workoutTemplateExercises = pgTable(
     exerciseId: uuid("exercise_id")
       .notNull()
       .references(() => exercises.id, { onDelete: "restrict" }),
+    setsCount: integer("sets_count").default(3).notNull(),
     position: integer("position").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),

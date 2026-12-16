@@ -78,7 +78,7 @@ export class WorkoutsService {
       }
       const name = dto.name?.trim() || source?.name;
       if (!name) throw new AppException(ErrorCode.VALIDATION_ERROR, 400);
-      const plan: { exerciseId: string; assignmentId?: string }[] = source
+      const plan: { exerciseId: string; assignmentId?: string; setsCount?: number }[] = source
         ? source.blocks.map(row => ({ exerciseId: row.exercise_id, assignmentId: row.assignment_id }))
         : templateExercises;
 
@@ -86,6 +86,7 @@ export class WorkoutsService {
         .insert(workouts)
         .values({
           name,
+          isRepeat: Boolean(source),
           createdBy: currentUserId,
           status: WorkoutStatus.ACTIVE,
           startedAt: new Date(),
@@ -117,18 +118,19 @@ export class WorkoutsService {
         );
 
         if (exercise.assignmentId) {
-          // New partners get the same number of sets, without another person's results.
           await tx.execute(sql`
-            INSERT INTO workout_exercise_sets
-              (workout_block_exercise_id, position, reps, weight, duration_seconds, is_warming, is_prefilled)
-            SELECT a.id, s.position,
-              CASE WHEN a.user_id = ${currentUserId} THEN s.reps END,
-              CASE WHEN a.user_id = ${currentUserId} THEN s.weight END,
-              CASE WHEN a.user_id = ${currentUserId} THEN s.duration_seconds END,
-              s.is_warming,
-              a.user_id = ${currentUserId} AND num_nonnulls(s.reps, s.weight, s.duration_seconds) > 0
+            INSERT INTO workout_exercise_sets (workout_block_exercise_id, position, is_warming)
+            SELECT a.id, s.position, s.is_warming
             FROM workout_block_exercises a CROSS JOIN workout_exercise_sets s
             WHERE a.block_id = ${block.id} AND s.workout_block_exercise_id = ${exercise.assignmentId}
+          `);
+        } else if (exercise.setsCount) {
+          await tx.execute(sql`
+            INSERT INTO workout_exercise_sets (workout_block_exercise_id, position)
+            SELECT a.id, n
+            FROM workout_block_exercises a
+            CROSS JOIN generate_series(1, ${exercise.setsCount}::int) AS n
+            WHERE a.block_id = ${block.id}
           `);
         }
       }
@@ -528,11 +530,10 @@ export class WorkoutsService {
             blockId,
             tx,
           );
-          const values = this.validateSetPayload(
-            dto,
-            assignment.exercise,
-            false,
-          );
+          // "Add set" sends only the warm-up flag until the participant enters a result.
+          const isEmptySet = typeof dto.isWarming === "boolean" &&
+            dto.reps === undefined && dto.weight === undefined && dto.durationSeconds === undefined;
+          const values = this.validateSetPayload(dto, assignment.exercise, isEmptySet);
 
           const maxResult = await tx.execute(sql`
             SELECT COALESCE(MAX(position), 0)::int AS max_position
@@ -891,6 +892,7 @@ export class WorkoutsService {
     const result = await this.db.db.execute(sql`
       SELECT
         wte.exercise_id,
+        wte.sets_count,
         e.is_removed
       FROM workout_template_exercises wte
       JOIN exercises e ON e.id = wte.exercise_id
@@ -901,7 +903,7 @@ export class WorkoutsService {
     if (rows.some((row) => row.is_removed)) {
       throw new AppException(ErrorCode.WORKOUT_EXERCISE_NOT_AVAILABLE, 400);
     }
-    return rows.map((row) => ({ exerciseId: row.exercise_id as string }));
+    return rows.map((row) => ({ exerciseId: row.exercise_id as string, setsCount: row.sets_count as number }));
   }
 
   private async ensureNoActiveWorkout(userIds: string[], db: any = this.db.db) {
@@ -1023,6 +1025,7 @@ export class WorkoutsService {
     return {
       id: workout.id,
       name: workout.name,
+      isRepeat: workout.isRepeat,
       createdBy: workout.createdBy,
       status: workout.status,
       startedAt: workout.startedAt,

@@ -67,7 +67,7 @@ export class WorkoutTemplatesService {
     const { blocks } = await getWorkoutSource(
       this.db.db, currentUserId, dto.workoutId, dto.participantId, true,
     );
-    const exercises = blocks.map(row => ({ exerciseId: row.exercise_id }));
+    const exercises = blocks.map(row => ({ exerciseId: row.exercise_id, setsCount: row.sets_count }));
     return this.create(currentUserId, { name: dto.name, exercises });
   }
 
@@ -90,6 +90,7 @@ export class WorkoutTemplatesService {
           exerciseIds.map((exerciseId, index) => ({
             templateId: created.id,
             exerciseId,
+            setsCount: dto.exercises[index].setsCount,
             position: index + 1,
           })),
         );
@@ -212,6 +213,7 @@ export class WorkoutTemplatesService {
               exerciseIds.map((exerciseId, index) => ({
                 templateId,
                 exerciseId,
+                setsCount: dto[index].setsCount,
                 position: startPosition + index,
               })) as (typeof workoutTemplateExercises.$inferInsert)[],
             )
@@ -235,9 +237,10 @@ export class WorkoutTemplatesService {
     currentUserId: string,
     templateId: string,
     templateExerciseId: string,
-    exerciseId: string,
+    exerciseId?: string,
+    setsCount?: number,
   ) {
-    await this.ensureExercisesAvailable([exerciseId]);
+    if (exerciseId) await this.ensureExercisesAvailable([exerciseId]);
     await this.findOwnedTemplate(currentUserId, templateId);
     await this.ensureTemplateExercise(templateId, templateExerciseId);
 
@@ -245,6 +248,7 @@ export class WorkoutTemplatesService {
       .update(workoutTemplateExercises)
       .set({
         exerciseId,
+        setsCount,
         updatedAt: new Date(),
       } as Partial<WorkoutTemplateExerciseRecord>)
       .where(eq(workoutTemplateExercises.id, templateExerciseId))
@@ -471,6 +475,7 @@ export class WorkoutTemplatesService {
       SELECT
         wte.id,
         wte.position,
+        wte.sets_count,
         wte.created_at,
         wte.updated_at,
         e.id AS exercise_id,
@@ -505,6 +510,7 @@ export class WorkoutTemplatesService {
       SELECT
         wte.id,
         wte.position,
+        wte.sets_count,
         wte.created_at,
         wte.updated_at,
         e.id AS exercise_id,
@@ -542,6 +548,7 @@ function toTemplateExerciseResponse(row: any) {
   return {
     id: row.id,
     position: row.position,
+    setsCount: row.sets_count,
     exercise: {
       id: row.exercise_id,
       namePl: row.name_pl,

@@ -38,7 +38,7 @@ import { CreateWorkoutTemplateDto } from "./dto/create-workout-template.dto";
 import { ListWorkoutTemplatesDto } from "./dto/list-workout-templates.dto";
 import { MoveTemplateExerciseDto } from "./dto/move-template-exercise.dto";
 import { UpdateWorkoutTemplateDto } from "./dto/update-workout-template.dto";
-import { WorkoutTemplateExerciseDto } from "./dto/workout-template-exercise.dto";
+import { UpdateTemplateExerciseDto, WorkoutTemplateExerciseDto } from "./dto/workout-template-exercise.dto";
 import {
   TemplateFriendResponseDto,
   WorkoutTemplateExerciseResponseDto,
@@ -162,7 +162,7 @@ export class WorkoutTemplatesController {
     return this.templates.addExercises(req.user.id, id, dto);
   }
 
-  @ApiOperation({ summary: "Change exercise in workout template position" })
+  @ApiOperation({ summary: "Change exercise or set count in a workout template" })
   @ApiParam({ name: "id", format: "uuid" })
   @ApiParam({ name: "templateExerciseId", format: "uuid" })
   @ApiOkResponse({ type: WorkoutTemplateExerciseResponseDto })
@@ -171,13 +171,14 @@ export class WorkoutTemplatesController {
     @Req() req: any,
     @Param("id") id: string,
     @Param("templateExerciseId") templateExerciseId: string,
-    @Body() dto: WorkoutTemplateExerciseDto,
+    @Body() dto: UpdateTemplateExerciseDto,
   ) {
     return this.templates.updateExercise(
       req.user.id,
       id,
       templateExerciseId,
       dto.exerciseId,
+      dto.setsCount,
     );
   }
 

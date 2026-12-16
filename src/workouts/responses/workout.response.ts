@@ -107,6 +107,9 @@ export class WorkoutResponseDto {
   @ApiProperty({ format: "uuid" })
   createdBy: string;
 
+  @ApiProperty({ example: false, description: "Repeated workout. Leave empty set inputs blank even when history exists." })
+  isRepeat: boolean;
+
   @ApiProperty({ enum: WorkoutStatus, example: WorkoutStatus.ACTIVE })
   status: WorkoutStatus;
 

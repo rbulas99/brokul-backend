@@ -1,7 +1,7 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { IsInt, IsUUID, Max, Min } from "class-validator";
 
-const MAX_SETS_PER_EXERCISE = 50;
+export const MAX_SETS_PER_EXERCISE = 50;
 
 export class AddWorkoutExerciseDto {
   @ApiProperty({ format: "uuid" })

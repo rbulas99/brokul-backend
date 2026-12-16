@@ -31,6 +31,9 @@ export class WorkoutTemplateExerciseResponseDto {
   @ApiProperty({ example: 1 })
   position: number;
 
+  @ApiProperty({ example: 3, minimum: 0 })
+  setsCount: number;
+
   @ApiProperty({ type: TemplateExercisePreviewDto })
   exercise: TemplateExercisePreviewDto;
 

@@ -93,6 +93,21 @@ describe("Workout templates (e2e)", () => {
     await asMati().get(`/workout-templates/${created.body.id}`).expect(404);
   });
 
+  it("validates set counts on create, append and independent edits", async () => {
+    const template = await createTemplate();
+    const path = `/workout-templates/${template.id}/exercises`;
+    const item = template.exercises[0];
+    const updated = await asMati().patch(`${path}/${item.id}`).send({ setsCount: 5 }).expect(200);
+    expect(updated.body).toMatchObject({ setsCount: 5, exercise: { id: item.exercise.id } });
+    for (const setsCount of [0, 51, 2.5, null]) {
+      const exercises = [{ exerciseId: bench.id, setsCount }];
+      await asMati().post("/workout-templates").send({ name: "Test", exercises }).expect(400);
+      await asMati().post(path).send(exercises).expect(400);
+      await asMati().patch(`${path}/${item.id}`).send({ setsCount }).expect(400);
+    }
+    await asMati().patch(`${path}/${item.id}`).send({}).expect(400);
+  });
+
   it("manages template exercises and reorders positions", async () => {
     const template = await createTemplate();
     const addedValid = await asMati()
@@ -245,7 +260,7 @@ function createTemplatesServiceMock() {
         name: dto.name.trim(),
         description: dto.description?.trim() || null,
         exercises: (dto.exercises ?? []).map((item: any, index: number) =>
-          templateExercise(item.exerciseId, index + 1),
+          templateExercise(item.exerciseId, index + 1, item.setsCount),
         ),
         createdAt: now,
         updatedAt: now,
@@ -273,7 +288,7 @@ function createTemplatesServiceMock() {
       ensureExercisesAvailable(exerciseIds);
       const template = findOwnedTemplate(templates, currentUserId, templateId);
       const items = exerciseIds.map((exerciseId, index) =>
-        templateExercise(exerciseId, template.exercises.length + index + 1),
+        templateExercise(exerciseId, template.exercises.length + index + 1, dto[index].setsCount),
       );
       template.exercises.push(...items);
       return items;
@@ -282,12 +297,14 @@ function createTemplatesServiceMock() {
       currentUserId: string,
       templateId: string,
       templateExerciseId: string,
-      exerciseId: string,
+      exerciseId?: string,
+      setsCount?: number,
     ) => {
-      ensureExercisesAvailable([exerciseId]);
+      if (exerciseId) ensureExercisesAvailable([exerciseId]);
       const template = findOwnedTemplate(templates, currentUserId, templateId);
       const item = findTemplateExercise(template, templateExerciseId);
-      item.exercise = getExercise(exerciseId);
+      if (exerciseId) item.exercise = getExercise(exerciseId);
+      if (setsCount !== undefined) item.setsCount = setsCount;
       return item;
     },
     moveExercise: async (
@@ -334,10 +351,11 @@ function createTemplatesServiceMock() {
     },
   };
 
-  function templateExercise(exerciseId: string, position: number) {
+  function templateExercise(exerciseId: string, position: number, setsCount = 3) {
     return {
       id: `88888888-8888-4888-8888-${String(nextTemplateExercise++).padStart(12, "0")}`,
       position,
+      setsCount,
       exercise: getExercise(exerciseId),
       createdAt: now,
       updatedAt: now,
