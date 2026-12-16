@@ -14,10 +14,13 @@ import {
   PaginationMeta,
 } from "../common/pagination/pagination";
 import { ListDashboardDto } from "./dto/list-dashboard.dto";
-import { DashboardItemType } from "./responses/dashboard.response";
+import { BODY_PARTS } from "../exercises/body-part";
+import { DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
 
 const RECENCY_DAYS = 30;
 const RANKING_INTERVAL = 5;
+const RADAR_POSITION = 3;
+const PERSONAL_BEST_INTERVAL = 5;
 
 type DashboardItem = {
   type: DashboardItemType;
@@ -47,6 +50,9 @@ type DashboardItem = {
     estimatedOneRepMax: number;
   };
   ranking?: ExerciseRankingResponseDto[];
+  radar?: DashboardRadarResponseDto[];
+  teamCalendar?: TeamCalendarDto;
+  rankingPosition?: number;
   weeklySummary?: {
     workoutCount: number;
     participants: Array<{
@@ -72,25 +78,102 @@ export class DashboardService {
     private readonly exercises: ExercisesService,
   ) {}
 
+  private async getRadar(currentUserId: string, periodEnd: Date): Promise<DashboardRadarResponseDto[]> {
+    const start = (days: number) => new Date(periodEnd.getTime() - days * 86_400_000);
+    const result = await this.db.db.execute(sql`
+      SELECT e.body_part,
+        COUNT(*) FILTER (WHERE w.completed_at >= ${start(7)})::int AS week,
+        COUNT(*) FILTER (WHERE w.completed_at >= ${start(30)})::int AS month,
+        COUNT(*)::int AS quarter
+      FROM workout_participants p
+      JOIN workouts w ON w.id = p.workout_id
+      JOIN workout_blocks b ON b.workout_id = w.id
+      JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = p.user_id
+      JOIN exercises e ON e.id = a.exercise_id
+      JOIN workout_exercise_sets s ON s.workout_block_exercise_id = a.id
+      WHERE p.user_id = ${currentUserId}
+        AND w.status = ${WorkoutStatus.COMPLETED}
+        AND w.completed_at BETWEEN ${start(90)} AND ${periodEnd}
+        AND NOT s.is_warming AND NOT s.is_prefilled
+        AND num_nonnulls(s.reps, s.weight, s.duration_seconds) > 0
+      GROUP BY e.body_part
+    `);
+    const counts = new Map(getRows(result).map(row => [row.body_part, row]));
+    return ([7, 30, 90] as const).map(days => ({
+      days,
+      periodStart: start(days),
+      periodEnd,
+      setsByBodyPart: BODY_PARTS.map(bodyPart => ({
+        bodyPart,
+        setsCount: counts.get(bodyPart)?.[days === 7 ? "week" : days === 30 ? "month" : "quarter"] ?? 0,
+      })),
+    }));
+  }
+
+  private async getTeamCalendar(currentUserId: string, now: Date): Promise<TeamCalendarDto> {
+    const result = await this.db.db.execute(sql`
+      WITH calendar AS (
+        SELECT ${now}::timestamptz AT TIME ZONE 'Europe/Warsaw' AS local_now
+      ), crew AS (
+        SELECT ${currentUserId}::uuid AS user_id
+        UNION
+        SELECT CASE WHEN f.sender_id = ${currentUserId} THEN f.receiver_id ELSE f.sender_id END
+        FROM friendships f
+        WHERE f.status = ${FriendshipStatus.ACCEPTED}
+          AND (f.sender_id = ${currentUserId} OR f.receiver_id = ${currentUserId})
+      ), attendance AS (
+        SELECT DISTINCT p.user_id,
+          to_char(w.completed_at AT TIME ZONE 'Europe/Warsaw', 'YYYY-MM-DD') AS day
+        FROM crew c
+        JOIN workout_participants p ON p.user_id = c.user_id
+        JOIN workouts w ON w.id = p.workout_id
+        CROSS JOIN calendar
+        WHERE w.status = ${WorkoutStatus.COMPLETED}
+          AND w.completed_at >= (date_trunc('month', local_now) AT TIME ZONE 'Europe/Warsaw')
+          AND w.completed_at <= ${now}
+      )
+      SELECT to_char(local_now, 'YYYY-MM-DD') AS today, a.day, u.id, u.username, u.avatar_url,
+        u.id = ${currentUserId} AS is_self
+      FROM calendar
+      LEFT JOIN attendance a ON true
+      LEFT JOIN users u ON u.id = a.user_id
+      ORDER BY a.day, is_self DESC, u.username, u.id
+    `);
+    const rows = getRows(result);
+    const days = new Map<string, TeamCalendarDayDto>();
+    for (const row of rows) {
+      if (!row.day) continue;
+      let day = days.get(row.day);
+      if (!day) {
+        day = { date: row.day, hasOwnWorkout: false, participants: [] };
+        days.set(row.day, day);
+      }
+      if (row.is_self) day.hasOwnWorkout = true;
+      day.participants.push({ id: row.id, username: row.username, avatarUrl: avatarPath(row.avatar_url) });
+    }
+    return { today: rows[0].today, days: Array.from(days.values()) };
+  }
+
   async list(
     currentUserId: string,
     query: ListDashboardDto,
   ): Promise<{ items: DashboardItem[]; meta: PaginationMeta }> {
     const pagination = normalizePagination(query);
-    const cutoff = new Date(Date.now() - RECENCY_DAYS * 24 * 60 * 60 * 1000);
+    const now = new Date(Date.now());
+    const cutoff = new Date(now.getTime() - RECENCY_DAYS * 86_400_000);
 
-    const [avatars, rankings, workouts, personalBests, weeklySummary] =
+    const [avatars, rankings, workouts, personalBests, weeklySummaries] =
       await Promise.all([
         this.getRecentAvatarUpdates(currentUserId, cutoff),
         this.getDailyRankings(currentUserId, cutoff),
         this.getRecentCompletedWorkouts(currentUserId, cutoff),
         this.getRecentPersonalBests(currentUserId, cutoff),
-        this.getWeeklySummary(currentUserId),
+        this.getWeeklySummaries(currentUserId, cutoff, now),
       ]);
 
     const events = [
       ...avatars,
-      ...(weeklySummary ? [weeklySummary] : []),
+      ...weeklySummaries,
       ...workouts,
       ...personalBests,
     ].sort(
@@ -99,11 +182,21 @@ export class DashboardService {
         a.priority - b.priority,
     );
 
-    // Insert after every four events before slicing so page boundaries never reset the cadence.
+    // Reserve global slots before pagination so special cards never restart on page two.
     const items: DashboardItem[] = [];
+    const lastBest = new Map<string, number>();
     let nextRanking = 0;
     for (const event of events) {
+      if (event.type === DashboardItemType.FRIEND_PERSONAL_BEST) {
+        const previous = lastBest.get(event.friend.id);
+        if (previous !== undefined && items.length - previous < PERSONAL_BEST_INTERVAL) continue;
+        lastBest.set(event.friend.id, items.length);
+      }
       items.push(event);
+      if (items.length === RADAR_POSITION - 1) {
+        items.push({ type: DashboardItemType.RADAR, occurredAt: null, priority: 0 });
+        items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });
+      }
       if (rankings.length && (items.length + 1) % RANKING_INTERVAL === 0) {
         items.push(rankings[nextRanking++ % rankings.length]);
       }
@@ -112,21 +205,30 @@ export class DashboardService {
       pagination.offset,
       pagination.offset + pagination.limit,
     );
+    const radar = paged.find(item => item.type === DashboardItemType.RADAR);
+    const calendar = paged.find(item => item.type === DashboardItemType.TEAM_CALENDAR);
     // Repeated slots share the same candidate within this request.
     const visibleRankings = new Set(
       paged.filter((item) => item.type === DashboardItemType.EXERCISE_RANKING),
     );
-    await Promise.all(
-      Array.from(visibleRankings, async (item) => {
+    const [radarData, calendarData] = await Promise.all([
+      radar ? this.getRadar(currentUserId, now) : undefined,
+      calendar ? this.getTeamCalendar(currentUserId, now) : undefined,
+      ...Array.from(visibleRankings, async (item) => {
         item.ranking = await this.exercises.ranking(
           currentUserId,
           item.exercise.id,
           RankingMetric.ONE_REP_MAX,
         );
       }),
-    );
+    ]);
+    if (radar) radar.radar = radarData;
+    if (calendar) calendar.teamCalendar = calendarData;
     return {
-      items: paged,
+      // The client de-duplicates by key. Recurring rankings must retain their own slots.
+      items: paged.map((item, index) => item.type === DashboardItemType.EXERCISE_RANKING
+        ? { ...item, rankingPosition: pagination.offset + index + 1 }
+        : item),
       meta: createPaginationMeta(
         pagination.page,
         pagination.limit,
@@ -338,98 +440,67 @@ export class DashboardService {
     );
   }
 
-  private async getWeeklySummary(
+  private async getWeeklySummaries(
     currentUserId: string,
-  ): Promise<DashboardItem | null> {
-    const periodEnd = new Date();
-    const periodStart = new Date(periodEnd);
-    const daysSinceMonday = (periodStart.getUTCDay() + 6) % 7;
-    periodStart.setUTCDate(periodStart.getUTCDate() - daysSinceMonday);
-    periodStart.setUTCHours(0, 0, 0, 0);
-
-    const [workoutResult, participantResult, exerciseResult] =
-      await Promise.all([
-        this.db.db.execute(sql`
-        SELECT COUNT(DISTINCT w.id)::int AS workout_count
-        FROM workout_participants wp
-        JOIN workouts w ON w.id = wp.workout_id
-        WHERE wp.user_id = ${currentUserId}
-        AND w.status = ${WorkoutStatus.COMPLETED}
-        AND w.completed_at IS NOT NULL
-        AND w.completed_at >= ${periodStart}
-        AND w.completed_at <= ${periodEnd}
-      `),
-        this.db.db.execute(sql`
-        SELECT DISTINCT u.id, u.username, u.avatar_url
-        FROM workout_participants current_wp
-        JOIN workouts w ON w.id = current_wp.workout_id
-        JOIN workout_participants partner_wp ON partner_wp.workout_id = w.id
-        JOIN users u ON u.id = partner_wp.user_id
-        WHERE current_wp.user_id = ${currentUserId}
-        AND partner_wp.user_id <> ${currentUserId}
-        AND w.status = ${WorkoutStatus.COMPLETED}
-        AND w.completed_at IS NOT NULL
-        AND w.completed_at >= ${periodStart}
-        AND w.completed_at <= ${periodEnd}
-        ORDER BY u.username ASC
-      `),
-        this.db.db.execute(sql`
-        SELECT
-          e.id,
-          e.name_pl,
-          e.name_en,
-          COUNT(wes.id)::int AS set_count
-        FROM workout_participants wp
-        JOIN workouts w ON w.id = wp.workout_id
-        JOIN workout_blocks wb ON wb.workout_id = w.id
-        JOIN workout_block_exercises wbe
-          ON wbe.block_id = wb.id
-          AND wbe.user_id = ${currentUserId}
-        JOIN exercises e ON e.id = wbe.exercise_id AND e.is_removed = false
-        JOIN workout_exercise_sets wes
-          ON wes.workout_block_exercise_id = wbe.id
-          AND wes.is_warming = false
-          AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
-        WHERE wp.user_id = ${currentUserId}
-        AND w.status = ${WorkoutStatus.COMPLETED}
-        AND w.completed_at IS NOT NULL
-        AND w.completed_at >= ${periodStart}
-        AND w.completed_at <= ${periodEnd}
-        GROUP BY e.id, e.name_pl, e.name_en
-        ORDER BY set_count DESC, e.name_en ASC
-        LIMIT 1
-      `),
-      ]);
-
-    const workoutCount = Number(getRows(workoutResult)[0]?.workout_count ?? 0);
-    if (workoutCount === 0) return null;
-
-    const favorite = getRows(exerciseResult)[0];
-    return {
+    cutoff: Date,
+    now: Date,
+  ): Promise<DashboardItem[]> {
+    // Generate local Mondays first so daylight saving changes preserve midnight boundaries.
+    const result = await this.db.db.execute(sql`
+      WITH weeks AS (
+        SELECT monday AT TIME ZONE 'Europe/Warsaw' AS starts_at,
+          (monday + interval '7 days') AT TIME ZONE 'Europe/Warsaw' AS ends_at
+        FROM generate_series(
+          date_trunc('week', ${cutoff}::timestamptz AT TIME ZONE 'Europe/Warsaw'),
+          date_trunc('week', ${now}::timestamptz AT TIME ZONE 'Europe/Warsaw'),
+          interval '7 days'
+        ) AS monday
+      ), sessions AS (
+        SELECT weeks.starts_at, w.id
+        FROM weeks
+        JOIN workouts w ON w.completed_at >= weeks.starts_at AND w.completed_at < weeks.ends_at
+        JOIN workout_participants p ON p.workout_id = w.id AND p.user_id = ${currentUserId}
+        WHERE w.status = ${WorkoutStatus.COMPLETED} AND w.completed_at <= ${now}
+      ), partners AS (
+        SELECT DISTINCT s.starts_at, u.id, u.username, u.avatar_url
+        FROM sessions s
+        JOIN workout_participants p ON p.workout_id = s.id AND p.user_id <> ${currentUserId}
+        JOIN users u ON u.id = p.user_id
+      ), favorites AS (
+        SELECT DISTINCT ON (s.starts_at) s.starts_at, e.id, e.name_pl, e.name_en, COUNT(*)::int AS set_count
+        FROM sessions s
+        JOIN workout_blocks b ON b.workout_id = s.id
+        JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = ${currentUserId}
+        JOIN exercises e ON e.id = a.exercise_id AND NOT e.is_removed
+        JOIN workout_exercise_sets t ON t.workout_block_exercise_id = a.id
+        WHERE NOT t.is_warming AND NOT t.is_prefilled
+          AND num_nonnulls(t.reps, t.weight, t.duration_seconds) > 0
+        GROUP BY s.starts_at, e.id
+        ORDER BY s.starts_at, COUNT(*) DESC, e.name_en, e.id
+      )
+      SELECT w.starts_at, LEAST(w.ends_at - interval '1 millisecond', ${now}::timestamptz) AS period_end,
+        (SELECT COUNT(*)::int FROM sessions s WHERE s.starts_at = w.starts_at) AS workout_count,
+        (SELECT json_agg(p ORDER BY p.username) FROM partners p WHERE p.starts_at = w.starts_at) AS partners,
+        f.id, f.name_pl, f.name_en, f.set_count
+      FROM weeks w LEFT JOIN favorites f ON f.starts_at = w.starts_at
+    `);
+    return getRows(result).map((row): DashboardItem => ({
       type: DashboardItemType.WEEKLY_SUMMARY,
       priority: 1.5,
-      occurredAt: periodEnd,
+      occurredAt: new Date(row.period_end),
       weeklySummary: {
-        workoutCount,
-        participants: getRows(participantResult).map((row) => ({
-          id: row.id,
-          username: row.username,
-          avatarUrl: avatarPath(row.avatar_url),
+        workoutCount: row.workout_count,
+        participants: (row.partners ?? []).map((p: { id: string; username: string; avatar_url: string | null }) => ({
+          id: p.id,
+          username: p.username,
+          avatarUrl: avatarPath(p.avatar_url),
         })),
-        favoriteExercise: favorite
-          ? {
-              id: favorite.id,
-              namePl: favorite.name_pl,
-              nameEn: favorite.name_en,
-            }
-          : undefined,
-        favoriteExerciseSetCount: favorite
-          ? Number(favorite.set_count)
-          : undefined,
-        periodStart,
-        periodEnd,
+        favoriteExercise: row.id ? { id: row.id, namePl: row.name_pl, nameEn: row.name_en } : undefined,
+        favoriteExerciseSetCount: row.set_count ?? undefined,
+        periodStart: new Date(row.starts_at),
+        periodEnd: new Date(row.period_end),
       },
-    };
+    }));
   }
 }
 

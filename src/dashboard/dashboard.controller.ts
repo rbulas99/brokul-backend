@@ -24,7 +24,7 @@ import { DashboardItemResponseDto } from "./responses/dashboard.response";
 export class DashboardController {
   constructor(private readonly dashboard: DashboardService) {}
 
-  @ApiOperation({ summary: "List recent friend and ranking activity" })
+  @ApiOperation({ summary: "List activity, weekly summaries, body part radar (third) and team calendar (fourth)" })
   @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
   @ApiQuery({ name: "limit", required: false, type: Number, example: 20 })
   @ApiOkResponse({ type: DashboardItemResponseDto, isArray: true })

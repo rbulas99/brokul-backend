@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { BodyPart } from "../../exercises/body-part";
 import { ExerciseRankingResponseDto } from "../../exercises/dto/exercise-ranking-response.dto";
 
 export enum DashboardItemType {
@@ -6,6 +7,8 @@ export enum DashboardItemType {
   EXERCISE_RANKING = "exerciseRanking",
   FRIEND_WORKOUT_COMPLETED = "friendWorkoutCompleted",
   FRIEND_PERSONAL_BEST = "friendPersonalBest",
+  RADAR = "radar",
+  TEAM_CALENDAR = "teamCalendar",
   WEEKLY_SUMMARY = "weeklySummary",
 }
 
@@ -18,6 +21,25 @@ export class DashboardFriendDto {
 
   @ApiProperty({ example: "/uploads/avatars/mati.jpg" })
   avatarUrl: string;
+}
+
+export class TeamCalendarDayDto {
+  @ApiProperty({ format: "date", example: "2026-12-16" })
+  date: string;
+
+  @ApiProperty({ example: true })
+  hasOwnWorkout: boolean;
+
+  @ApiProperty({ type: DashboardFriendDto, isArray: true })
+  participants: DashboardFriendDto[];
+}
+
+export class TeamCalendarDto {
+  @ApiProperty({ format: "date", description: "Current date in Europe/Warsaw" })
+  today: string;
+
+  @ApiProperty({ type: TeamCalendarDayDto, isArray: true, description: "Days with completed workouts this month" })
+  days: TeamCalendarDayDto[];
 }
 
 export class DashboardExerciseDto {
@@ -114,6 +136,37 @@ export class DashboardItemResponseDto {
   @ApiPropertyOptional({ type: ExerciseRankingResponseDto, isArray: true })
   ranking?: ExerciseRankingResponseDto[];
 
+  @ApiPropertyOptional({ description: "Global ranking slot in the feed" })
+  rankingPosition?: number;
+
+  @ApiPropertyOptional({ type: TeamCalendarDto })
+  teamCalendar?: TeamCalendarDto;
+
   @ApiPropertyOptional({ type: () => DashboardWeeklySummaryDto })
   weeklySummary?: DashboardWeeklySummaryDto;
+
+  @ApiPropertyOptional({ type: () => DashboardRadarResponseDto, isArray: true })
+  radar?: DashboardRadarResponseDto[];
+}
+
+export class BodyPartSetsDto {
+  @ApiProperty({ enum: BodyPart, example: BodyPart.CHEST })
+  bodyPart: BodyPart;
+
+  @ApiProperty({ minimum: 0, example: 12 })
+  setsCount: number;
+}
+
+export class DashboardRadarResponseDto {
+  @ApiProperty({ enum: [7, 30, 90] })
+  days: number;
+
+  @ApiProperty({ format: "date-time" })
+  periodStart: Date;
+
+  @ApiProperty({ format: "date-time" })
+  periodEnd: Date;
+
+  @ApiProperty({ type: BodyPartSetsDto, isArray: true })
+  setsByBodyPart: BodyPartSetsDto[];
 }
