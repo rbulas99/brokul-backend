@@ -24,6 +24,7 @@ import {
   ApiQuery,
   ApiTags,
 } from "@nestjs/swagger";
+import { UpdateWorkoutNoteDto, WorkoutNoteResponseDto } from "./dto/workout-note.dto";
 import { JwtGuard } from "../auth/jwt.guard";
 import {
   paginationHeaders,
@@ -135,6 +136,29 @@ export class WorkoutsController {
     @Param("blockId") blockId: string,
   ) {
     return this.workouts.getBlock(req.user.id, workoutId, blockId);
+  }
+
+  @ApiOperation({ summary: "Read private notes for the current exercise" })
+  @ApiOkResponse({ type: WorkoutNoteResponseDto })
+  @Get(":workoutId/blocks/:blockId/note")
+  getNote(
+    @Req() req: any,
+    @Param("workoutId") workoutId: string,
+    @Param("blockId") blockId: string,
+  ) {
+    return this.workouts.getNote(req.user.id, workoutId, blockId);
+  }
+
+  @ApiOperation({ summary: "Save a private note for the next matching workout" })
+  @ApiOkResponse({ type: WorkoutNoteResponseDto })
+  @Patch(":workoutId/blocks/:blockId/note")
+  updateNote(
+    @Req() req: any,
+    @Param("workoutId") workoutId: string,
+    @Param("blockId") blockId: string,
+    @Body() dto: UpdateWorkoutNoteDto,
+  ) {
+    return this.workouts.updateNote(req.user.id, workoutId, blockId, dto);
   }
 
   @ApiOperation({ summary: "Add current participant set to a workout round" })

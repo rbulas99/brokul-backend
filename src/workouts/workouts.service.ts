@@ -26,6 +26,7 @@ import {
   MAX_WORKOUT_PARTICIPANTS,
 } from "./dto/create-workout.dto";
 import { ListWorkoutsDto } from "./dto/list-workouts.dto";
+import { UpdateWorkoutNoteDto, WorkoutNoteResponseDto } from "./dto/workout-note.dto";
 import { WorkoutSetDto } from "./dto/workout-set.dto";
 import type { WorkoutBlockExerciseResponseDto } from "./responses/workout.response";
 import { scoredSets } from "./personal-bests";
@@ -306,7 +307,7 @@ export class WorkoutsService {
 
       await tx
         .update(workoutBlockExercises)
-        .set({ exerciseId, updatedAt: new Date() } as Partial<
+        .set({ exerciseId, nextNote: exerciseId === assignment.exercise.id ? undefined : null, updatedAt: new Date() } as Partial<
           typeof workoutBlockExercises.$inferSelect
         >)
         .where(eq(workoutBlockExercises.id, assignment.assignmentId));
@@ -426,6 +427,56 @@ export class WorkoutsService {
     }
     await this.ensureParticipant(currentUserId, workoutId);
     return this.getBlockResponse(workoutId, blockId);
+  }
+
+  async getNote(userId: string, workoutId: string, blockId: string) {
+    const { exercise } = await this.getOwnAssignmentContext(userId, workoutId, blockId);
+    return this.readNotes(this.db.db, userId, workoutId, exercise.id);
+  }
+
+  async updateNote(
+    userId: string,
+    workoutId: string,
+    blockId: string,
+    dto: UpdateWorkoutNoteDto,
+  ) {
+    return this.db.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM workouts WHERE id = ${workoutId} FOR UPDATE`);
+      const { exercise } = await this.getOwnAssignmentContext(userId, workoutId, blockId, tx);
+      if (exercise.id !== dto.exerciseId) {
+        throw new AppException(ErrorCode.WORKOUT_BLOCK_EXERCISE_NOT_FOUND, 404);
+      }
+
+      // Repeated blocks of the same exercise share one reminder.
+      await tx.execute(sql`
+        UPDATE workout_block_exercises a
+        SET next_note = ${dto.note.trim() || null}, updated_at = now()
+        FROM workout_blocks b
+        WHERE b.id = a.block_id AND b.workout_id = ${workoutId}
+          AND a.user_id = ${userId} AND a.exercise_id = ${exercise.id}
+      `);
+      return this.readNotes(tx, userId, workoutId, exercise.id);
+    });
+  }
+
+  private async readNotes(
+    db: DatabaseService["db"] | WorkoutTransaction,
+    userId: string,
+    workoutId: string,
+    exerciseId: string,
+  ): Promise<WorkoutNoteResponseDto> {
+    const result = await db.execute(sql`
+      SELECT
+        max(a.next_note) FILTER (WHERE w.status = 'COMPLETED') AS previous_note,
+        max(a.next_note) FILTER (WHERE w.id = ${workoutId}) AS next_note
+      FROM workout_block_exercises a
+      JOIN workout_blocks b ON b.id = a.block_id
+      JOIN workouts w ON w.id = b.workout_id
+      WHERE a.user_id = ${userId} AND a.exercise_id = ${exerciseId}
+        AND a.next_note IS NOT NULL AND w.status <> 'REMOVED'
+    `);
+    const [row] = getRows(result);
+    return { exerciseId, previousNote: row.previous_note, nextNote: row.next_note };
   }
 
   async addSet(
@@ -665,27 +716,43 @@ export class WorkoutsService {
   }
 
   async complete(currentUserId: string, workoutId: string) {
-    const workout = await this.findWorkout(workoutId);
-    if (!workout || workout.status === WorkoutStatus.REMOVED) {
-      throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
-    }
-    await this.ensureParticipant(currentUserId, workoutId);
-    if (workout.status === WorkoutStatus.COMPLETED) {
-      throw new AppException(ErrorCode.WORKOUT_ALREADY_COMPLETED, 400);
-    }
+    return this.db.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM workouts WHERE id = ${workoutId} FOR UPDATE`);
+      const workout = await this.findWorkout(workoutId, tx);
+      if (!workout || workout.status === WorkoutStatus.REMOVED) {
+        throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
+      }
+      await this.ensureParticipant(currentUserId, workoutId, tx);
+      if (workout.status === WorkoutStatus.COMPLETED) {
+        throw new AppException(ErrorCode.WORKOUT_ALREADY_COMPLETED, 400);
+      }
 
-    const completedAt = new Date();
-    const [updated] = await this.db.db
-      .update(workouts)
-      .set({
-        status: WorkoutStatus.COMPLETED,
-        completedAt,
-        updatedAt: completedAt,
-      } as Partial<WorkoutRecord>)
-      .where(eq(workouts.id, workoutId))
-      .returning();
+      const completedAt = new Date();
+      const [updated] = await tx
+        .update(workouts)
+        .set({
+          status: WorkoutStatus.COMPLETED,
+          completedAt,
+          updatedAt: completedAt,
+        } as Partial<WorkoutRecord>)
+        .where(eq(workouts.id, workoutId))
+        .returning();
 
-    return updated;
+      // Consume only earlier notes. A new note written today stays pending.
+      await tx.execute(sql`
+        UPDATE workout_block_exercises prior SET next_note = NULL
+        FROM workout_blocks old_block, workouts old_workout,
+             workout_blocks current_block, workout_block_exercises current_assignment
+        WHERE prior.next_note IS NOT NULL
+          AND old_block.id = prior.block_id AND old_workout.id = old_block.workout_id
+          AND old_workout.status = 'COMPLETED' AND old_workout.id <> ${workoutId}
+          AND current_block.workout_id = ${workoutId}
+          AND current_assignment.block_id = current_block.id
+          AND current_assignment.user_id = prior.user_id
+          AND current_assignment.exercise_id = prior.exercise_id
+      `);
+      return updated;
+    });
   }
 
   async remove(currentUserId: string, workoutId: string) {

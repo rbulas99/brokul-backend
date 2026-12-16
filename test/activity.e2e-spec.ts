@@ -326,4 +326,52 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       });
     }
   });
+
+  it("shows a private note only in the next completed matching workout", async () => {
+    const exerciseId = await insert(
+      "INSERT INTO exercises(name_pl,name_en,body_part) VALUES ('note','note','BACK')",
+    );
+    async function session(exercise = exerciseId) {
+      const id = await workout(friend, "notes", null);
+      const { blockId } = await block(id, exercise);
+      return {
+        id, blockId,
+        read: () => workouts.getNote(friend, id, blockId),
+        save: (note: string) => workouts.updateNote(friend, id, blockId, { exerciseId, note }),
+        finish: () => workouts.complete(friend, id),
+      };
+    }
+
+    const first = await session();
+    await first.save("draft");
+    expect((await first.save(" ")).nextNote).toBeNull();
+    expect(await first.save("  slow down  ")).toEqual({
+      exerciseId, previousNote: null, nextNote: "slow down",
+    });
+    expect(JSON.stringify(await workouts.getSnapshot(first.id))).not.toContain("slow down");
+    await first.finish();
+    await expect(first.read()).rejects.toThrow();
+
+    const unrelated = await session(lift);
+    expect((await unrelated.read()).previousNote).toBeNull();
+    await unrelated.finish();
+    const abandoned = await session();
+    expect((await abandoned.read()).previousNote).toBe("slow down");
+    await workouts.discard(friend, abandoned.id);
+
+    const second = await session();
+    await pool.query("INSERT INTO workout_participants(workout_id,user_id) VALUES ($1,$2)", [second.id, viewer]);
+    await pool.query("INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)",
+      [second.blockId, viewer, exerciseId]);
+    expect((await workouts.getNote(viewer, second.id, second.blockId)).previousNote).toBeNull();
+    expect((await second.read()).previousNote).toBe("slow down");
+    expect(await second.save("pause")).toMatchObject({ previousNote: "slow down", nextNote: "pause" });
+    await workouts.complete(viewer, second.id);
+    const third = await session();
+    expect((await third.read()).previousNote).toBe("pause");
+    await third.finish();
+    const fourth = await session();
+    expect((await fourth.read()).previousNote).toBeNull();
+    await workouts.discard(friend, fourth.id);
+  });
 });

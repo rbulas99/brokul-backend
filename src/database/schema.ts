@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   text,
@@ -205,10 +206,14 @@ export const workoutBlockExercises = pgTable(
     exerciseId: uuid("exercise_id")
       .notNull()
       .references(() => exercises.id, { onDelete: "restrict" }),
+    nextNote: varchar("next_note", { length: 500 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => ({
+    pendingNotesIdx: index("workout_pending_notes_idx")
+      .on(table.userId, table.exerciseId)
+      .where(sql`${table.nextNote} IS NOT NULL`),
     blockUserUniqueIdx: uniqueIndex(
       "workout_block_exercises_block_user_idx",
     ).on(table.blockId, table.userId),
