@@ -1,3 +1,4 @@
+import { maskWorkoutName } from "../workouts/workout-name";
 import { Injectable } from "@nestjs/common";
 import { and, eq, or, sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
@@ -377,9 +378,9 @@ export class FriendsService {
       LIMIT 5
     `);
 
-    return getRows(result).map((row, index) => ({
+    return getRows(result).map(row => ({
       id: row.id,
-      name: showWorkoutNamesToFriends ? row.name : `Trening ${index + 1}`,
+      name: showWorkoutNamesToFriends ? row.name : maskWorkoutName(row.name),
       status: row.status,
       startedAt: row.started_at,
       completedAt: row.completed_at,

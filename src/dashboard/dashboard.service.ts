@@ -1,3 +1,4 @@
+import { maskWorkoutName } from "../workouts/workout-name";
 import { Injectable } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import { AppException } from "../common/errors/app.exception";
@@ -207,7 +208,7 @@ export class DashboardService {
         workout = { id: row.id, name: row.name, startedAt: row.started_at, participants: [] };
         workouts.set(row.id, workout);
       }
-      if (!row.show_name) workout.name = "Trening";
+      if (!row.show_name) workout.name = maskWorkoutName(row.name);
       workout.participants.push({
         id: row.user_id, username: row.username, avatarUrl: avatarPath(row.avatar_url),
         ...(workoutId ? { exercises: row.exercises } : {}),
@@ -401,7 +402,7 @@ export class DashboardService {
         u.username,
         u.avatar_url,
         w.id,
-        CASE WHEN u.show_workout_names_to_friends THEN w.name ELSE 'Trening' END AS workout_name,
+        w.name AS workout_name, u.show_workout_names_to_friends,
         w.completed_at,
         CASE WHEN w.started_at <= w.completed_at
           THEN floor(extract(epoch FROM w.completed_at - w.started_at))::int
@@ -442,7 +443,7 @@ export class DashboardService {
           },
           workout: {
             id: row.id,
-            name: row.workout_name,
+            name: row.show_workout_names_to_friends ? row.workout_name : maskWorkoutName(row.workout_name),
             completedAt: new Date(row.completed_at),
             exerciseCount: row.exercise_count,
             durationSeconds: row.duration_seconds,
@@ -470,7 +471,7 @@ export class DashboardService {
       `)})
       SELECT s.user_id, u.username, u.avatar_url, s.exercise_id, e.name_pl, e.name_en,
         s.workout_id, s.completed_at, s.id, s.weight, s.reps, s.score / 30 AS estimated,
-        CASE WHEN u.show_workout_names_to_friends THEN w.name ELSE 'Trening' END AS workout_name
+        w.name AS workout_name, u.show_workout_names_to_friends
       FROM scored s
       JOIN users u ON u.id = s.user_id
       JOIN exercises e ON e.id = s.exercise_id AND NOT e.is_removed
@@ -496,7 +497,7 @@ export class DashboardService {
         },
         workout: {
           id: row.workout_id,
-          name: row.workout_name,
+          name: row.show_workout_names_to_friends ? row.workout_name : maskWorkoutName(row.workout_name),
           completedAt: new Date(row.completed_at),
         },
         set: {

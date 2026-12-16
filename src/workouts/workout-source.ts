@@ -1,3 +1,4 @@
+import { maskWorkoutName } from "./workout-name";
 import { sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
 import { AppException } from "../common/errors/app.exception";
@@ -5,6 +6,7 @@ import { ErrorCode } from "../common/errors/error-codes";
 
 type SourceBlock = {
   name: string;
+  show_name: boolean;
   assignment_id: string;
   exercise_id: string;
   is_removed: boolean;
@@ -20,8 +22,7 @@ export async function getWorkoutSource(
   allowOwnActive = false,
 ) {
   const result = await db.execute<SourceBlock>(sql`
-    SELECT CASE WHEN p.user_id = ${userId} OR u.show_workout_names_to_friends
-             THEN w.name ELSE 'Trening' END AS name,
+    SELECT w.name, (p.user_id = ${userId} OR u.show_workout_names_to_friends) AS show_name,
            a.id AS assignment_id, a.exercise_id, e.is_removed,
            (SELECT count(*)::int FROM workout_exercise_sets s
             WHERE s.workout_block_exercise_id = a.id) AS sets_count
@@ -47,5 +48,6 @@ export async function getWorkoutSource(
   if (!result.rows.length) throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
   const blocks = result.rows.filter(row => row.assignment_id);
   if (!blocks.length) throw new AppException(ErrorCode.WORKOUT_NO_EXERCISES, 400);
-  return { name: blocks[0].name, blocks };
+  const first = blocks[0];
+  return { name: first.show_name ? first.name : maskWorkoutName(first.name), blocks };
 }

@@ -334,7 +334,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       visible.items.map((i) => [i.type, i.workout?.id]),
     );
     expect(items.filter((i) => i.workout).map((i) => i.workout.name)).toEqual(
-      Array(3).fill("Trening"),
+      Array(3).fill("se*****"),
     );
     expect(JSON.stringify(items)).not.toContain("secret");
   });
@@ -350,7 +350,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
         expect(records.map((item) => item.friend.avatarUrl)).toEqual([expected]);
         const entries = items.flatMap((item) => item.ranking ?? []);
         expect(entries.length).toBeGreaterThan(0);
-        for (const entry of entries) expect(entry).toMatchObject({ userId: friend, avatarUrl: expected });
+        for (const entry of entries) expect(entry).toMatchObject({ userId: friend, avatarUrl: expected, workoutName: "se*****" });
       }
     } finally {
       await pool.query("UPDATE users SET avatar_url = NULL WHERE id = $1", [friend]);
@@ -632,7 +632,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     await expect(workouts.create(viewer, { repeatWorkoutId: source, templateId: lift }))
       .rejects.toMatchObject({ status: 400 });
     const copy = await workouts.create(viewer, { repeatWorkoutId: source });
-    expect(copy).toMatchObject({ name: "Trening", isRepeat: true, status: "ACTIVE", completedAt: null, createdBy: viewer });
+    expect(copy).toMatchObject({ name: "Hi*********", isRepeat: true, status: "ACTIVE", completedAt: null, createdBy: viewer });
     expect(copy.participants.map(p => p.id)).toEqual([viewer]);
     const assignments = copy.blocks.map(b => b.exercises[0]);
     expect(assignments.map(a => a.exercise.id)).toEqual([lift, cardio, lift]);
@@ -783,11 +783,13 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     const cards = feed.items.filter(item => item.liveWorkout?.id === id);
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({
-      type: "friendWorkoutActive", liveWorkout: { name: "Trening", participants: [{ id: buddy }, { id: friend }] },
+      type: "friendWorkoutActive", liveWorkout: { name: "se****", participants: [{ id: buddy }, { id: friend }] },
     });
     expect(cards[0].liveWorkout.participants[1]).not.toHaveProperty("exercises");
     expect(feed.items.slice(2, 4).map(item => item.type)).toEqual(["radar", "teamCalendar"]);
-    expect((await dashboard.preview(me, id)).participants[1].exercises[0].sets).toEqual([]);
+    const initial = await dashboard.preview(me, id);
+    expect(initial.name).toBe("se****");
+    expect(initial.participants[1].exercises[0].sets).toEqual([]);
     await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,weight,is_prefilled)
       VALUES ($1,1,6,42.5,false),($1,2,6,42.5,true)`, [assignment]);
     expect((await dashboard.preview(me, id)).participants).toMatchObject([

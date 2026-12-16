@@ -1,3 +1,4 @@
+import { maskWorkoutName } from "../workouts/workout-name";
 import { ExerciseHistorySetResponseDto } from "./dto/exercise-history-response.dto";
 import { historySummaryColumns, toHistorySummary } from "../workouts/history-summary";
 import { scoredSets } from "../workouts/personal-bests";
@@ -284,7 +285,7 @@ export class ExercisesService {
       workoutName:
         row.user_id === currentUserId || row.show_workout_names_to_friends
           ? row.workout_name
-          : "Trening",
+          : maskWorkoutName(row.workout_name),
       completedAt: row.completed_at,
     }));
   }
