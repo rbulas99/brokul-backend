@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable,
+  primaryKey,
   text,
   uuid,
   timestamp,
@@ -236,6 +237,7 @@ export const workoutExerciseSets = pgTable(
     reps: integer("reps"),
     weight: numeric("weight", { precision: 7, scale: 2 }),
     durationSeconds: integer("duration_seconds"),
+    isPrefilled: booleanCol("is_prefilled").default(false).notNull(),
     isWarming: booleanCol("is_warming").default(false).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -295,5 +297,19 @@ export const workoutTemplateExercises = pgTable(
     exerciseIdIdx: index("workout_template_exercises_exercise_id_idx").on(
       table.exerciseId,
     ),
+  }),
+);
+
+export const workoutTemplateShares = pgTable(
+  "workout_template_shares",
+  {
+    templateId: uuid("template_id").notNull()
+      .references(() => workoutTemplates.id, { onDelete: "cascade" }),
+    friendshipId: uuid("friendship_id").notNull()
+      .references(() => friendships.id, { onDelete: "cascade" }),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.templateId, table.friendshipId] }),
+    friendshipIdx: index("workout_template_shares_friendship_idx").on(table.friendshipId),
   }),
 );

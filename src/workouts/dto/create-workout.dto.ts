@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
 import {
   ArrayMaxSize,
@@ -8,16 +8,29 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from "class-validator";
 
 export const MAX_WORKOUT_PARTICIPANTS = 10;
 
 export class CreateWorkoutDto {
-  @ApiProperty({ example: "Push day" })
+  @ApiPropertyOptional({ example: "Push day", description: "Required unless repeating a workout." })
+  @ValidateIf((dto, value) => !dto.repeatWorkoutId || value !== undefined)
+  @Transform(({ value }) => typeof value === "string" ? value.trim() : value)
   @IsString()
   @MinLength(1)
   @MaxLength(120)
-  name: string;
+  name?: string;
+
+  @ApiPropertyOptional({ format: "uuid", description: "Completed workout to repeat instead of a template." })
+  @IsOptional()
+  @IsUUID()
+  repeatWorkoutId?: string;
+
+  @ApiPropertyOptional({ format: "uuid", description: "Source participant, defaulting to yourself if present, otherwise the creator." })
+  @IsOptional()
+  @IsUUID()
+  repeatParticipantId?: string;
 
   @ApiPropertyOptional({
     type: String,

@@ -45,6 +45,9 @@ export class WorkoutTemplateResponseDto {
   @ApiProperty({ format: "uuid" })
   id: string;
 
+  @ApiProperty({ example: false, description: "Shared with the current user" })
+  isShared: boolean;
+
   @ApiProperty({ example: "Push day" })
   name: string;
 
@@ -65,6 +68,9 @@ export class WorkoutTemplateListItemResponseDto {
   @ApiProperty({ format: "uuid" })
   id: string;
 
+  @ApiProperty({ example: false, description: "Shared with the current user" })
+  isShared: boolean;
+
   @ApiProperty({ example: "Push day" })
   name: string;
 
@@ -79,4 +85,15 @@ export class WorkoutTemplateListItemResponseDto {
 
   @ApiProperty({ format: "date-time" })
   updatedAt: Date;
+}
+
+export class TemplateFriendResponseDto {
+  @ApiProperty({ format: "uuid" })
+  id: string;
+
+  @ApiProperty()
+  username: string;
+
+  @ApiProperty()
+  shared: boolean;
 }

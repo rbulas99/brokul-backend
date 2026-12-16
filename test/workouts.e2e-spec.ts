@@ -76,6 +76,13 @@ describe("Workouts (e2e)", () => {
     expect(res.body.participants).toEqual([mati]);
   });
 
+  it("allows a repeat source instead of a name and validates the identifiers", async () => {
+    await asMati().post("/workouts").send({}).expect(400);
+    await asMati().post("/workouts").send({ repeatWorkoutId: "invalid" }).expect(400);
+    await asMati().post("/workouts").send({ repeatWorkoutId: bench.id, repeatParticipantId: "invalid" }).expect(400);
+    await asMati().post("/workouts").send({ repeatWorkoutId: bench.id }).expect(201);
+  });
+
   it("creates workout when optional template is null", async () => {
     const res = await asMati()
       .post("/workouts")

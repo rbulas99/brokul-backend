@@ -69,6 +69,9 @@ export class WorkoutSetResponseDto {
   @ApiProperty({ example: false })
   isWarming: boolean;
 
+  @ApiProperty({ example: false, description: "Copied values awaiting set save or workout completion." })
+  isPrefilled: boolean;
+
   @ApiProperty({
     example: false,
     description:

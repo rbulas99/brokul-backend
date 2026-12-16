@@ -61,6 +61,7 @@ export default {
     "Duration is not allowed for this exercise set",
   WORKOUT_EXERCISE_HAS_SETS:
     "The exercise cannot be changed because it already has recorded sets",
+  WORKOUT_NO_EXERCISES: "This workout has no exercises to save.",
   WORKOUT_TEMPLATE_NOT_FOUND: "Workout template not found",
   WORKOUT_TEMPLATE_EXERCISE_NOT_FOUND:
     "Workout template exercise not found",

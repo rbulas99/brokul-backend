@@ -1,0 +1,48 @@
+import { sql } from "drizzle-orm";
+import { DatabaseService } from "../database/database.service";
+import { AppException } from "../common/errors/app.exception";
+import { ErrorCode } from "../common/errors/error-codes";
+
+type SourceBlock = {
+  name: string;
+  assignment_id: string;
+  exercise_id: string;
+  is_removed: boolean;
+};
+
+// Copy only one participant's exercises, never the entire group or its private notes.
+export async function getWorkoutSource(
+  db: Pick<DatabaseService["db"], "execute">,
+  userId: string,
+  workoutId: string,
+  participantId?: string,
+  allowOwnActive = false,
+) {
+  const result = await db.execute<SourceBlock>(sql`
+    SELECT CASE WHEN p.user_id = ${userId} OR u.show_workout_names_to_friends
+             THEN w.name ELSE 'Trening' END AS name,
+           a.id AS assignment_id, a.exercise_id, e.is_removed
+    FROM workouts w
+    JOIN workout_participants p ON p.workout_id = w.id
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN workout_blocks b ON b.workout_id = w.id
+    LEFT JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = p.user_id
+    LEFT JOIN exercises e ON e.id = a.exercise_id
+    WHERE w.id = ${workoutId}
+      AND p.user_id = COALESCE(${participantId ?? null}::uuid,
+        (SELECT user_id FROM workout_participants WHERE workout_id = w.id AND user_id = ${userId}),
+        w.created_by)
+      AND (w.status = 'COMPLETED' OR (${allowOwnActive} AND w.status = 'ACTIVE' AND p.user_id = ${userId}))
+      AND (p.user_id = ${userId} OR EXISTS (
+        SELECT 1 FROM friendships f
+        WHERE f.status = 'ACCEPTED'
+          AND ((f.sender_id = ${userId} AND f.receiver_id = p.user_id)
+            OR (f.receiver_id = ${userId} AND f.sender_id = p.user_id))
+      ))
+    ORDER BY b.position
+  `);
+  if (!result.rows.length) throw new AppException(ErrorCode.WORKOUT_NOT_FOUND, 404);
+  const blocks = result.rows.filter(row => row.assignment_id);
+  if (!blocks.length) throw new AppException(ErrorCode.WORKOUT_NO_EXERCISES, 400);
+  return { name: blocks[0].name, blocks };
+}

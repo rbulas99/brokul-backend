@@ -1,3 +1,5 @@
+import { getWorkoutSource } from "./workout-source";
+import { canReadTemplate } from "../workout-templates/template-access";
 import { Injectable } from "@nestjs/common";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { DatabaseService } from "../database/database.service";
@@ -56,8 +58,11 @@ export class WorkoutsService {
       typeof dto.templateId === "string" && dto.templateId.trim().length > 0
         ? dto.templateId
         : undefined;
+    if ((templateId && dto.repeatWorkoutId) || (dto.repeatParticipantId && !dto.repeatWorkoutId)) {
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 400);
+    }
     const templateExercises = templateId
-      ? await this.getOwnedTemplateExercises(currentUserId, templateId)
+      ? await this.getAccessibleTemplateExercises(currentUserId, templateId)
       : [];
 
     const finalParticipantIds = [currentUserId, ...participantIds];
@@ -65,10 +70,22 @@ export class WorkoutsService {
       await this.lockActiveWorkoutParticipants(finalParticipantIds, tx);
       await this.ensureNoActiveWorkout(finalParticipantIds, tx);
 
+      const source = dto.repeatWorkoutId
+        ? await getWorkoutSource(tx, currentUserId, dto.repeatWorkoutId, dto.repeatParticipantId)
+        : undefined;
+      if (source?.blocks.some(block => block.is_removed)) {
+        throw new AppException(ErrorCode.WORKOUT_EXERCISE_NOT_AVAILABLE, 400);
+      }
+      const name = dto.name?.trim() || source?.name;
+      if (!name) throw new AppException(ErrorCode.VALIDATION_ERROR, 400);
+      const plan: { exerciseId: string; assignmentId?: string }[] = source
+        ? source.blocks.map(row => ({ exerciseId: row.exercise_id, assignmentId: row.assignment_id }))
+        : templateExercises;
+
       const [created] = await tx
         .insert(workouts)
         .values({
-          name: dto.name.trim(),
+          name,
           createdBy: currentUserId,
           status: WorkoutStatus.ACTIVE,
           startedAt: new Date(),
@@ -82,7 +99,7 @@ export class WorkoutsService {
         })),
       );
 
-      for (const [index, templateExercise] of templateExercises.entries()) {
+      for (const [index, exercise] of plan.entries()) {
         const [block] = await tx
           .insert(workoutBlocks)
           .values({
@@ -95,9 +112,25 @@ export class WorkoutsService {
           finalParticipantIds.map((userId) => ({
             blockId: block.id,
             userId,
-            exerciseId: templateExercise.exerciseId,
+            exerciseId: exercise.exerciseId,
           })),
         );
+
+        if (exercise.assignmentId) {
+          // New partners get the same number of sets, without another person's results.
+          await tx.execute(sql`
+            INSERT INTO workout_exercise_sets
+              (workout_block_exercise_id, position, reps, weight, duration_seconds, is_warming, is_prefilled)
+            SELECT a.id, s.position,
+              CASE WHEN a.user_id = ${currentUserId} THEN s.reps END,
+              CASE WHEN a.user_id = ${currentUserId} THEN s.weight END,
+              CASE WHEN a.user_id = ${currentUserId} THEN s.duration_seconds END,
+              s.is_warming,
+              a.user_id = ${currentUserId} AND num_nonnulls(s.reps, s.weight, s.duration_seconds) > 0
+            FROM workout_block_exercises a CROSS JOIN workout_exercise_sets s
+            WHERE a.block_id = ${block.id} AND s.workout_block_exercise_id = ${exercise.assignmentId}
+          `);
+        }
       }
 
       return created;
@@ -574,6 +607,7 @@ export class WorkoutsService {
         .set({
           ...values,
           isWarming: dto.isWarming ?? existing.isWarming,
+          isPrefilled: false,
           updatedAt: new Date(),
         } as Partial<WorkoutSetRecord>)
         .where(eq(workoutExerciseSets.id, setId))
@@ -738,6 +772,14 @@ export class WorkoutsService {
         .where(eq(workouts.id, workoutId))
         .returning();
 
+      // Completing the workout accepts the remaining prefilled values.
+      await tx.execute(sql`
+        UPDATE workout_exercise_sets s SET is_prefilled = false
+        FROM workout_block_exercises a JOIN workout_blocks b ON b.id = a.block_id
+        WHERE s.workout_block_exercise_id = a.id AND b.workout_id = ${workoutId}
+          AND s.is_prefilled
+      `);
+
       // Consume only earlier notes. A new note written today stays pending.
       await tx.execute(sql`
         UPDATE workout_block_exercises prior SET next_note = NULL
@@ -828,7 +870,7 @@ export class WorkoutsService {
     }
   }
 
-  private async getOwnedTemplateExercises(
+  private async getAccessibleTemplateExercises(
     currentUserId: string,
     templateId: string,
   ) {
@@ -838,7 +880,7 @@ export class WorkoutsService {
       .where(
         and(
           eq(workoutTemplates.id, templateId),
-          eq(workoutTemplates.userId, currentUserId),
+          canReadTemplate(currentUserId),
         ),
       )
       .limit(1);
@@ -1036,6 +1078,7 @@ export class WorkoutsService {
         wes.weight,
         wes.duration_seconds,
         wes.is_warming,
+        wes.is_prefilled,
         wes.created_at AS set_created_at,
         wes.updated_at AS set_updated_at
       FROM workout_block_exercises wbe
@@ -1075,6 +1118,7 @@ export class WorkoutsService {
             weight: row.weight,
             durationSeconds: row.duration_seconds,
             isWarming: row.is_warming,
+            isPrefilled: row.is_prefilled,
             createdAt: row.set_created_at,
             updatedAt: row.set_updated_at,
           }),
@@ -1358,6 +1402,7 @@ function toSetResponse(set: any) {
         ? null
         : Number(set.weight),
     durationSeconds: set.durationSeconds ?? set.duration_seconds ?? null,
+    isPrefilled: set.isPrefilled ?? set.is_prefilled ?? false,
     isWarming: set.isWarming ?? set.is_warming ?? false,
     isPb: set.isPb ?? set.is_pb ?? false,
     createdAt: set.createdAt ?? set.created_at,

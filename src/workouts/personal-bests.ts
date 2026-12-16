@@ -27,6 +27,7 @@ export function scoredSets(scope: SQL, currentWorkoutId?: string) {
       JOIN workout_participants wp ON wp.workout_id = w.id AND wp.user_id = wbe.user_id
       JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = wbe.id
       WHERE (w.status = ${WorkoutStatus.COMPLETED} ${active})
+        AND NOT wes.is_prefilled
         AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
         AND (${scope})
     ) recorded

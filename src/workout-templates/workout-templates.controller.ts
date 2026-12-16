@@ -8,6 +8,8 @@ import {
   Patch,
   ParseArrayPipe,
   Post,
+  Put,
+  ParseUUIDPipe,
   Query,
   Req,
   Res,
@@ -31,12 +33,14 @@ import {
   paginationHeaders,
   setPaginationHeaders,
 } from "../common/pagination/pagination";
+import { TemplateFromWorkoutDto } from "./dto/template-from-workout.dto";
 import { CreateWorkoutTemplateDto } from "./dto/create-workout-template.dto";
 import { ListWorkoutTemplatesDto } from "./dto/list-workout-templates.dto";
 import { MoveTemplateExerciseDto } from "./dto/move-template-exercise.dto";
 import { UpdateWorkoutTemplateDto } from "./dto/update-workout-template.dto";
 import { WorkoutTemplateExerciseDto } from "./dto/workout-template-exercise.dto";
 import {
+  TemplateFriendResponseDto,
   WorkoutTemplateExerciseResponseDto,
   WorkoutTemplateListItemResponseDto,
   WorkoutTemplateResponseDto,
@@ -77,12 +81,50 @@ export class WorkoutTemplatesController {
     return this.templates.create(req.user.id, dto);
   }
 
+  @ApiOperation({ summary: "Save your workout or a friend's completed workout as a private template" })
+  @ApiCreatedResponse({ type: WorkoutTemplateResponseDto })
+  @Post("from-workout")
+  fromWorkout(@Req() req: any, @Body() dto: TemplateFromWorkoutDto) {
+    return this.templates.fromWorkout(req.user.id, dto);
+  }
+
   @ApiOperation({ summary: "Get workout template details" })
   @ApiParam({ name: "id", format: "uuid" })
   @ApiOkResponse({ type: WorkoutTemplateResponseDto })
   @Get(":id")
   async get(@Req() req: any, @Param("id") id: string) {
     return this.templates.getById(req.user.id, id);
+  }
+
+  @ApiOperation({ summary: "List friends and their access to an owned template" })
+  @ApiOkResponse({ type: TemplateFriendResponseDto, isArray: true })
+  @Get(":id/shares")
+  listShares(@Req() req: any, @Param("id", ParseUUIDPipe) id: string) {
+    return this.templates.listShares(req.user.id, id);
+  }
+
+  @ApiOperation({ summary: "Share a workout template with a friend" })
+  @ApiNoContentResponse()
+  @HttpCode(204)
+  @Put(":id/shares/:friendId")
+  share(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("friendId", ParseUUIDPipe) friendId: string,
+  ) {
+    return this.templates.setShare(req.user.id, id, friendId, true);
+  }
+
+  @ApiOperation({ summary: "Revoke a friend's access to a workout template" })
+  @ApiNoContentResponse()
+  @HttpCode(204)
+  @Delete(":id/shares/:friendId")
+  unshare(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("friendId", ParseUUIDPipe) friendId: string,
+  ) {
+    return this.templates.setShare(req.user.id, id, friendId, false);
   }
 
   @ApiOperation({ summary: "Update workout template" })

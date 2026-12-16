@@ -64,6 +64,7 @@ export default {
   WORKOUT_SET_DURATION_NOT_ALLOWED: "Czas nie jest dozwolony dla tej serii",
   WORKOUT_EXERCISE_HAS_SETS:
     "Nie można zmienić ćwiczenia, ponieważ posiada już zapisane serie",
+  WORKOUT_NO_EXERCISES: "Ten trening nie zawiera ćwiczeń do zapisania.",
   WORKOUT_TEMPLATE_NOT_FOUND: "Nie znaleziono szablonu treningu",
   WORKOUT_TEMPLATE_EXERCISE_NOT_FOUND:
     "Nie znaleziono ćwiczenia w szablonie treningu",

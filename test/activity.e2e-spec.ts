@@ -6,6 +6,7 @@ import { DashboardService } from "../src/dashboard/dashboard.service";
 import { DatabaseService } from "../src/database/database.service";
 import { ExercisesService } from "../src/exercises/exercises.service";
 import { ProfileService } from "../src/profile/profile.service";
+import { WorkoutTemplatesService } from "../src/workout-templates/workout-templates.service";
 import { WorkoutsService } from "../src/workouts/workouts.service";
 
 // npm run test:postgres requires initdb and pg_ctl. Never use the application's database.
@@ -13,6 +14,7 @@ const postgres = process.env.TEST_POSTGRES === "1" ? describe : describe.skip;
 postgres("Workout history and dashboard (PostgreSQL)", () => {
   let directory: string;
   let pool: Pool;
+  let templates: WorkoutTemplatesService;
   let workouts: WorkoutsService;
   let exercises: ExercisesService;
   let dashboard: DashboardService;
@@ -88,6 +90,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       user: process.env.USER,
     });
     const db = { db: drizzle(pool), pool } as DatabaseService;
+    templates = new WorkoutTemplatesService(db);
     workouts = new WorkoutsService(db);
     exercises = new ExercisesService(db);
     dashboard = new DashboardService(db, exercises);
@@ -373,5 +376,147 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     const fourth = await session();
     expect((await fourth.read()).previousNote).toBeNull();
     await workouts.discard(friend, fourth.id);
+  });
+
+  it("shares a live, read-only template and revokes access for future workouts", async () => {
+    const { id } = await templates.create(friend, {
+      name: "Shared routine", exercises: [{ exerciseId: lift }],
+    });
+    const start = () => workouts.create(viewer, { name: "Training", templateId: id });
+    expect((await templates.list(viewer, {})).items).toHaveLength(0);
+    await expect(templates.getById(viewer, id)).rejects.toThrow();
+    await expect(templates.setShare(friend, id, friend, true)).rejects.toThrow();
+    await templates.setShare(friend, id, viewer, true);
+    await templates.setShare(friend, id, viewer, true);
+    expect(await templates.listShares(friend, id)).toContainEqual(
+      expect.objectContaining({ id: viewer, shared: true }),
+    );
+    expect(await templates.list(viewer, { search: "routine" })).toMatchObject({
+      items: [{ id, isShared: true, exercisesCount: 1 }], meta: { totalCount: 1 },
+    });
+    expect((await templates.list(friend, {})).items[0].isShared).toBe(false);
+    await templates.update(friend, id, { name: "New name" });
+    expect(await templates.getById(viewer, id)).toMatchObject({ isShared: true, name: "New name" });
+    await expect(templates.update(viewer, id, { name: "Blocked" })).rejects.toThrow();
+    await expect(templates.remove(viewer, id)).rejects.toThrow();
+    await expect(templates.addExercise(viewer, id, lift)).rejects.toThrow();
+    await expect(templates.setShare(viewer, id, friend, true)).rejects.toThrow();
+    await expect(templates.listShares(viewer, id)).rejects.toThrow();
+    const session = await start();
+    expect(session.blocks[0].exercises[0].exercise.id).toBe(lift);
+    await workouts.discard(viewer, session.id);
+    await templates.setShare(friend, id, viewer, false);
+    await expect(start()).rejects.toThrow();
+    expect((await templates.list(viewer, {})).items).toHaveLength(0);
+
+    const other = await insert(`INSERT INTO users(username,username_ci,email,email_ci,password_hash)
+      VALUES ('other','other','other','other','x')`);
+    const friendship = await insert(
+      "INSERT INTO friendships(sender_id,receiver_id,status) VALUES ($1,$2,'PENDING')", friend, other,
+    );
+    await expect(templates.setShare(friend, id, other, true)).rejects.toThrow();
+    await pool.query("UPDATE friendships SET status='ACCEPTED' WHERE id=$1", [friendship]);
+    await templates.setShare(friend, id, other, true);
+    expect((await templates.getById(other, id)).isShared).toBe(true);
+    await pool.query("DELETE FROM friendships WHERE id=$1", [friendship]);
+    await expect(templates.getById(other, id)).rejects.toThrow();
+  });
+
+  it("copies only the selected participant's ordered exercises into an independent template", async () => {
+    const workoutId = await workout(friend, "Private name", null);
+    const copy = (userId: string, participantId = friend) =>
+      templates.fromWorkout(userId, { workoutId, participantId, name: "My copy" });
+    await expect(copy(friend)).rejects.toMatchObject({ status: 400 });
+    const second = await insert(
+      "INSERT INTO exercises(name_pl,name_en,body_part) VALUES ('row','row','BACK')",
+    );
+    await block(workoutId, lift, 3);
+    const { blockId } = await block(workoutId, lift, 1);
+    await block(workoutId, second, 2);
+    await workouts.updateNote(friend, workoutId, blockId, { exerciseId: lift, note: "secret" });
+    await pool.query("INSERT INTO workout_participants(workout_id,user_id) VALUES ($1,$2)", [workoutId, viewer]);
+    await pool.query("INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)",
+      [blockId, viewer, second]);
+    await expect(copy(viewer)).rejects.toMatchObject({ status: 404 });
+    const own = await copy(viewer, viewer);
+    expect(own.exercises.map(item => item.exercise.id)).toEqual([second]);
+    await workouts.complete(friend, workoutId);
+    const stranger = await insert(`INSERT INTO users(username,username_ci,email,email_ci,password_hash)
+      VALUES ('guest','guest','guest','guest','x')`);
+    await expect(copy(stranger)).rejects.toMatchObject({ status: 404 });
+    await expect(copy(viewer, stranger)).rejects.toMatchObject({ status: 404 });
+    const saved = await copy(viewer);
+    expect(saved).toMatchObject({ name: "My copy", isShared: false, description: null });
+    expect(saved.exercises.map(item => item.exercise.id)).toEqual([lift, second, lift]);
+    expect(JSON.stringify(saved)).not.toContain("secret");
+    await expect(templates.getById(friend, saved.id)).rejects.toThrow();
+    await workouts.remove(friend, workoutId);
+    await expect(copy(viewer)).rejects.toMatchObject({ status: 404 });
+    expect((await templates.getById(viewer, saved.id)).exercises).toHaveLength(3);
+    const solo = await templates.fromWorkout(viewer, {
+      workoutId: newer, participantId: friend, name: "Solo",
+    });
+    expect(solo.exercises[0].exercise.id).toBe(lift);
+  });
+
+  it("repeats completed workouts with editable sets and fresh identities", async () => {
+    const source = await workout(friend, "Hidden name", null);
+    const cardio = await insert(
+      "INSERT INTO exercises(name_pl,name_en,body_part,is_cardio) VALUES ('run','run','OTHER',true)",
+    );
+    const run = await block(source, cardio, 2);
+    const press = await block(source, lift);
+    await block(source, lift, 3);
+    const original = await insert(
+      "INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,weight) VALUES ($1,2,8,62.5)",
+      press.assignment,
+    );
+    await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,weight,is_warming)
+      VALUES ($1,1,6,30,true), ($1,3,null,null,false)`, [press.assignment]);
+    await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,duration_seconds)
+      VALUES ($1,1,90)`, [run.assignment]);
+    await pool.query("UPDATE users SET show_workout_names_to_friends=false WHERE id=$1", [friend]);
+    await expect(workouts.create(viewer, { repeatWorkoutId: source })).rejects.toMatchObject({ status: 404 });
+    await workouts.complete(friend, source);
+    await expect(workouts.create(viewer, { repeatWorkoutId: source, templateId: lift }))
+      .rejects.toMatchObject({ status: 400 });
+    const copy = await workouts.create(viewer, { repeatWorkoutId: source });
+    expect(copy).toMatchObject({ name: "Trening", status: "ACTIVE", completedAt: null, createdBy: viewer });
+    expect(copy.participants.map(p => p.id)).toEqual([viewer]);
+    const assignments = copy.blocks.map(b => b.exercises[0]);
+    expect(assignments.map(a => a.exercise.id)).toEqual([lift, cardio, lift]);
+    expect(assignments[0].sets).toMatchObject([
+      { position: 1, reps: 6, weight: 30, isWarming: true, isPrefilled: true },
+      { position: 2, reps: 8, weight: 62.5, isPrefilled: true, isPb: false },
+      { position: 3, reps: null, weight: null, isPrefilled: false },
+    ]);
+    expect(assignments[1].sets[0].durationSeconds).toBe(90);
+    expect(assignments[2].sets).toHaveLength(0);
+    const setId = assignments[0].sets[1].id;
+    expect(setId).not.toBe(original);
+    const saved = await workouts.updateSet(viewer, copy.id, copy.blocks[0].id, setId, { reps: 9 });
+    expect(saved).toMatchObject({ reps: 9, weight: 62.5, isPrefilled: false });
+    await workouts.complete(viewer, copy.id);
+    expect((await workouts.getById(viewer, copy.id)).blocks[1].exercises[0].sets[0].isPrefilled).toBe(false);
+    const own = await workouts.create(viewer, { repeatWorkoutId: copy.id, name: "Again" });
+    expect(own.blocks[0].exercises[0].sets[1].reps).toBe(9);
+    await workouts.discard(viewer, own.id);
+    expect((await workouts.getById(friend, source)).blocks[0].exercises[0].sets[1].reps).toBe(8);
+    const partner = await insert(`INSERT INTO users(username,username_ci,email,email_ci,password_hash)
+      VALUES ('partner','partner','partner','partner','x')`);
+    await expect(workouts.create(partner, { repeatWorkoutId: source })).rejects.toMatchObject({ status: 404 });
+    await insert("INSERT INTO friendships(sender_id,receiver_id,status) VALUES ($1,$2,'ACCEPTED')", viewer, partner);
+    const group = await workouts.create(viewer, {
+      repeatWorkoutId: source, repeatParticipantId: friend, participants: [partner],
+    });
+    const partnerSets = group.blocks[0].exercises.find(a => a.user.id === partner).sets;
+    expect(partnerSets).toHaveLength(3);
+    expect(partnerSets[1]).toMatchObject({ weight: null, reps: null, isPrefilled: false });
+    await workouts.complete(viewer, group.id);
+    const selected = await workouts.create(partner, { repeatWorkoutId: group.id, repeatParticipantId: viewer });
+    expect(selected.blocks[0].exercises[0].sets[1].weight).toBe(62.5);
+    await workouts.discard(partner, selected.id);
+    await workouts.remove(friend, source);
+    await expect(workouts.create(viewer, { repeatWorkoutId: source })).rejects.toMatchObject({ status: 404 });
   });
 });

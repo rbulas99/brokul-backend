@@ -1,5 +1,7 @@
+import { getWorkoutSource } from "../workouts/workout-source";
+import { canReadTemplate } from "./template-access";
 import { Injectable } from "@nestjs/common";
-import { and, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { AppException } from "../common/errors/app.exception";
 import { ErrorCode } from "../common/errors/error-codes";
 import {
@@ -9,9 +11,12 @@ import {
 import { DatabaseService } from "../database/database.service";
 import {
   exercises,
+  friendships,
+  workoutTemplateShares,
   workoutTemplateExercises,
   workoutTemplates,
 } from "../database/schema";
+import { TemplateFromWorkoutDto } from "./dto/template-from-workout.dto";
 import { CreateWorkoutTemplateDto } from "./dto/create-workout-template.dto";
 import { ListWorkoutTemplatesDto } from "./dto/list-workout-templates.dto";
 import { UpdateWorkoutTemplateDto } from "./dto/update-workout-template.dto";
@@ -27,24 +32,24 @@ export class WorkoutTemplatesService {
   async list(currentUserId: string, query: ListWorkoutTemplatesDto) {
     const pagination = normalizePagination(query);
     const where = this.buildListWhere(currentUserId, query.search);
-    const aliasedWhere = buildAliasedListWhere(currentUserId, query.search);
 
-    const items = await this.db.db.execute(sql`
-      SELECT
-        wt.id,
-        wt.name,
-        wt.description,
-        wt.created_at,
-        wt.updated_at,
-        COUNT(wte.id)::int AS exercises_count
-      FROM workout_templates wt
-      LEFT JOIN workout_template_exercises wte ON wte.template_id = wt.id
-      WHERE ${aliasedWhere}
-      GROUP BY wt.id
-      ORDER BY wt.updated_at DESC, wt.created_at DESC
-      LIMIT ${pagination.limit}
-      OFFSET ${pagination.offset}
-    `);
+    const items = await this.db.db
+      .select({
+        id: workoutTemplates.id,
+        name: workoutTemplates.name,
+        description: workoutTemplates.description,
+        isShared: sql<boolean>`${workoutTemplates.userId} <> ${currentUserId}`,
+        exercisesCount: count(workoutTemplateExercises.id),
+        createdAt: workoutTemplates.createdAt,
+        updatedAt: workoutTemplates.updatedAt,
+      })
+      .from(workoutTemplates)
+      .leftJoin(workoutTemplateExercises, eq(workoutTemplateExercises.templateId, workoutTemplates.id))
+      .where(where)
+      .groupBy(workoutTemplates.id)
+      .orderBy(desc(workoutTemplates.updatedAt), desc(workoutTemplates.createdAt), workoutTemplates.id)
+      .limit(pagination.limit)
+      .offset(pagination.offset);
 
     const totalRows = await this.db.db
       .select({ value: count() })
@@ -53,16 +58,17 @@ export class WorkoutTemplatesService {
     const totalCount = Number(totalRows[0]?.value ?? 0);
 
     return {
-      items: getRows(items).map((row) => ({
-        id: row.id,
-        name: row.name,
-        description: row.description,
-        exercisesCount: Number(row.exercises_count ?? 0),
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      })),
+      items,
       meta: createPaginationMeta(pagination.page, pagination.limit, totalCount),
     };
+  }
+
+  async fromWorkout(currentUserId: string, dto: TemplateFromWorkoutDto) {
+    const { blocks } = await getWorkoutSource(
+      this.db.db, currentUserId, dto.workoutId, dto.participantId, true,
+    );
+    const exercises = blocks.map(row => ({ exerciseId: row.exercise_id }));
+    return this.create(currentUserId, { name: dto.name, exercises });
   }
 
   async create(currentUserId: string, dto: CreateWorkoutTemplateDto) {
@@ -96,8 +102,47 @@ export class WorkoutTemplatesService {
   }
 
   async getById(currentUserId: string, templateId: string) {
-    const template = await this.findOwnedTemplate(currentUserId, templateId);
-    return this.buildTemplateResponse(template);
+    const [template] = await this.db.db.select().from(workoutTemplates)
+      .where(and(eq(workoutTemplates.id, templateId), canReadTemplate(currentUserId)));
+    if (!template) throw new AppException(ErrorCode.WORKOUT_TEMPLATE_NOT_FOUND, 404);
+    return this.buildTemplateResponse(template, template.userId !== currentUserId);
+  }
+
+  async listShares(ownerId: string, templateId: string) {
+    await this.findOwnedTemplate(ownerId, templateId);
+    const result = await this.db.db.execute(sql`
+      SELECT u.id, u.username, s.template_id IS NOT NULL AS shared
+      FROM friendships f
+      JOIN users u ON u.id = CASE WHEN f.sender_id = ${ownerId} THEN f.receiver_id ELSE f.sender_id END
+      LEFT JOIN workout_template_shares s ON s.friendship_id = f.id AND s.template_id = ${templateId}
+      WHERE f.status = 'ACCEPTED' AND (f.sender_id = ${ownerId} OR f.receiver_id = ${ownerId})
+      ORDER BY u.username
+    `);
+    return getRows(result);
+  }
+
+  async setShare(ownerId: string, templateId: string, friendId: string, shared: boolean) {
+    await this.db.db.transaction(async (tx) => {
+      await this.lockOwnedTemplate(ownerId, templateId, tx);
+      const [friendship] = await tx.select({ id: friendships.id }).from(friendships)
+        .where(and(
+          eq(friendships.status, "ACCEPTED"),
+          or(
+            and(eq(friendships.senderId, ownerId), eq(friendships.receiverId, friendId)),
+            and(eq(friendships.receiverId, ownerId), eq(friendships.senderId, friendId)),
+          ),
+        )).for("share");
+      if (!friendship) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
+      if (shared) {
+        await tx.insert(workoutTemplateShares)
+          .values({ templateId, friendshipId: friendship.id }).onConflictDoNothing();
+      } else {
+        await tx.delete(workoutTemplateShares).where(and(
+          eq(workoutTemplateShares.templateId, templateId),
+          eq(workoutTemplateShares.friendshipId, friendship.id),
+        ));
+      }
+    });
   }
 
   async update(
@@ -289,7 +334,7 @@ export class WorkoutTemplatesService {
   }
 
   private buildListWhere(currentUserId: string, search?: string) {
-    const conditions = [eq(workoutTemplates.userId, currentUserId)];
+    const conditions = [canReadTemplate(currentUserId)];
     const normalizedSearch = search?.trim();
     if (normalizedSearch) {
       const pattern = `%${normalizedSearch}%`;
@@ -421,7 +466,7 @@ export class WorkoutTemplatesService {
       .where(eq(workoutTemplates.id, templateId));
   }
 
-  private async buildTemplateResponse(template: WorkoutTemplateRecord) {
+  private async buildTemplateResponse(template: WorkoutTemplateRecord, isShared = false) {
     const result = await this.db.db.execute(sql`
       SELECT
         wte.id,
@@ -443,6 +488,7 @@ export class WorkoutTemplatesService {
 
     return {
       id: template.id,
+      isShared,
       name: template.name,
       description: template.description,
       exercises: getRows(result).map(toTemplateExerciseResponse),
@@ -490,19 +536,6 @@ function normalizeOptionalText(value?: string | null) {
   if (value === undefined || value === null) return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function buildAliasedListWhere(currentUserId: string, search?: string) {
-  const normalizedSearch = search?.trim();
-  if (!normalizedSearch) {
-    return sql`wt.user_id = ${currentUserId}`;
-  }
-
-  const pattern = `%${normalizedSearch}%`;
-  return sql`
-    wt.user_id = ${currentUserId}
-    AND (wt.name ILIKE ${pattern} OR wt.description ILIKE ${pattern})
-  `;
 }
 
 function toTemplateExerciseResponse(row: any) {

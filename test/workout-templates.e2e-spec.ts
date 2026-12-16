@@ -20,7 +20,7 @@ describe("Workout templates (e2e)", () => {
   let app: INestApplication;
   let tokenMati: string;
   let tokenKuba: string;
-  const service = createTemplatesServiceMock();
+  const service = { ...createTemplatesServiceMock(), fromWorkout: jest.fn() };
 
   beforeAll(async () => {
     process.env.JWT_ACCESS_SECRET = "templates-test-secret";
@@ -50,6 +50,16 @@ describe("Workout templates (e2e)", () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it("validates the workout source and creates the copy for the signed-in user", async () => {
+    const path = "/workout-templates/from-workout";
+    const source = { workoutId: bench.id, participantId: kuba.id };
+    await asMati().post(path).send({ ...source, name: "  " }).expect(400);
+    await asMati().post(path).send({ ...source, participantId: "bad", name: "A" }).expect(400);
+    service.fromWorkout.mockResolvedValueOnce({ name: "Plan", isShared: false });
+    await asMati().post(path).send({ ...source, name: " Plan " }).expect(201);
+    expect(service.fromWorkout).toHaveBeenCalledWith(mati.id, { ...source, name: "Plan" });
   });
 
   it("creates, lists, updates and deletes workout templates", async () => {
