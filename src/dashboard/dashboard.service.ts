@@ -26,6 +26,31 @@ const RECENCY_DAYS = 30;
 const RANKING_INTERVAL = 5;
 const PERSONAL_BEST_INTERVAL = 5;
 
+// Both feed queries alias the visible friend as u and their workout as w.
+const recordedStats = sql`(
+  SELECT json_build_object(
+    'ids', coalesce(array_agg(DISTINCT a.exercise_id), '{}'),
+    'sets', count(*)::int
+  )
+  FROM workout_blocks b
+  JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = u.id
+  JOIN workout_exercise_sets s ON s.workout_block_exercise_id = a.id
+  WHERE b.workout_id = w.id AND NOT s.is_prefilled
+    AND num_nonnulls(s.reps, s.weight, s.duration_seconds) > 0
+)`;
+
+function addStats(
+  workout: { id: string; exerciseCount?: number; setCount?: number },
+  seen: Map<string, Set<string>>,
+  stats: { ids: string[]; sets: number },
+) {
+  const ids = seen.get(workout.id) ?? new Set<string>();
+  for (const id of stats.ids) ids.add(id);
+  seen.set(workout.id, ids);
+  workout.exerciseCount = ids.size;
+  workout.setCount = (workout.setCount ?? 0) + stats.sets;
+}
+
 type DashboardItem = {
   type: DashboardItemType;
   occurredAt: Date | null;
@@ -44,9 +69,11 @@ type DashboardItem = {
   workout?: {
     id: string;
     name: string;
+    startedAt?: Date | null;
     completedAt: Date | null;
     participants?: CompletedParticipantDto[];
     exerciseCount?: number;
+    setCount?: number;
     durationSeconds?: number | null;
   };
   set?: {
@@ -189,6 +216,7 @@ export class DashboardService {
     const result = await this.db.db.execute(sql`
       SELECT w.id, w.name, w.started_at, u.id AS user_id, u.username, u.avatar_url,
         owner.show_workout_names_to_friends AND u.show_workout_names_to_friends AS show_name,
+        ${recordedStats} AS stats,
         ${exercises} AS exercises
       FROM workouts w
       JOIN users owner ON owner.id = w.created_by
@@ -203,6 +231,7 @@ export class DashboardService {
         )
       ORDER BY w.started_at DESC NULLS LAST, w.id, u.username, u.id
     `);
+    const seen = new Map<string, Set<string>>();
     const workouts = new Map<string, LiveWorkoutDto>();
     for (const row of getRows(result)) {
       let workout = workouts.get(row.id);
@@ -211,6 +240,7 @@ export class DashboardService {
         workouts.set(row.id, workout);
       }
       if (!row.show_name) workout.name = maskWorkoutName(row.name);
+      addStats(workout, seen, row.stats);
       workout.participants.push({
         id: row.user_id, username: row.username, avatarUrl: avatarPath(row.avatar_url),
         ...(workoutId ? { exercises: row.exercises } : {}),
@@ -422,14 +452,8 @@ export class DashboardService {
         CASE WHEN w.started_at <= w.completed_at
           THEN floor(extract(epoch FROM w.completed_at - w.started_at))::int
         END AS duration_seconds,
-        (
-          SELECT count(DISTINCT a.exercise_id)::int
-          FROM workout_blocks b
-          JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = u.id
-          JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = a.id
-          WHERE b.workout_id = w.id
-            AND NOT wes.is_prefilled AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
-        ) AS exercise_count
+        w.started_at,
+        ${recordedStats} AS stats
       FROM friendships f
       JOIN users u ON u.id = CASE
         WHEN f.sender_id = ${currentUserId} THEN f.receiver_id
@@ -446,6 +470,7 @@ export class DashboardService {
       ORDER BY w.completed_at DESC, w.id, u.username, u.id
     `);
 
+    const seen = new Map<string, Set<string>>();
     const cards = new Map<string, DashboardItem>();
     for (const row of getRows(result)) {
       const friend = { id: row.friend_id, username: row.username, avatarUrl: avatarPath(row.avatar_url) };
@@ -460,6 +485,7 @@ export class DashboardService {
           workout: {
             id: row.id,
             name: row.workout_name,
+            startedAt: row.started_at,
             completedAt,
             durationSeconds: row.duration_seconds,
             participants: [],
@@ -469,9 +495,8 @@ export class DashboardService {
       }
       const workout = card.workout;
       if (!row.show_name) workout.name = maskWorkoutName(row.workout_name);
-      workout.participants.push({ ...friend, exerciseCount: row.exercise_count });
-      // Keep the legacy count only when it describes the entire card.
-      workout.exerciseCount = workout.participants.length === 1 ? row.exercise_count : undefined;
+      workout.participants.push({ ...friend, exerciseCount: row.stats.ids.length, setCount: row.stats.sets });
+      addStats(workout, seen, row.stats);
     }
     return Array.from(cards.values());
   }

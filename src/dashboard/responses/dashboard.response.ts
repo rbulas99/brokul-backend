@@ -79,6 +79,8 @@ export class LiveParticipantDto extends DashboardFriendDto {
 }
 
 export class LiveWorkoutDto {
+  @ApiPropertyOptional({ minimum: 0 }) exerciseCount?: number;
+  @ApiPropertyOptional({ minimum: 0 }) setCount?: number;
   @ApiProperty({ format: "uuid" }) id: string;
   @ApiProperty() name: string;
   @ApiProperty({ type: String, format: "date-time", nullable: true }) startedAt: Date | null;
@@ -87,6 +89,9 @@ export class LiveWorkoutDto {
 
 export class CompletedParticipantDto extends DashboardFriendDto {
   @ApiProperty({ minimum: 0 })
+  setCount: number;
+
+  @ApiProperty({ minimum: 0 })
   exerciseCount: number;
 }
 
@@ -94,6 +99,11 @@ export class DashboardWorkoutDto {
   @ApiPropertyOptional({ type: [CompletedParticipantDto] })
   participants?: CompletedParticipantDto[];
 
+  @ApiPropertyOptional({ type: String, format: "date-time", nullable: true })
+  startedAt?: Date | null;
+
+  @ApiPropertyOptional({ minimum: 0, description: "Recorded sets across visible friends." })
+  setCount?: number;
 
   @ApiProperty({ format: "uuid" })
   id: string;
@@ -107,7 +117,7 @@ export class DashboardWorkoutDto {
   @ApiPropertyOptional({
     example: 6,
     description:
-      "Distinct exercises with recorded sets for this friend on friendWorkoutCompleted.",
+      "Distinct exercises with recorded sets across visible friends on friendWorkoutCompleted.",
   })
   exerciseCount?: number;
 

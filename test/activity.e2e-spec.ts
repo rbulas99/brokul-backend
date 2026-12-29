@@ -418,7 +418,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       expect(cards).toHaveLength(1);
       expect(cards[0].workout).toMatchObject({
         name: "se*****",
-        participants: [{ id: friend, exerciseCount: 1 }, { id: buddy, exerciseCount: 0 }],
+        startedAt: expect.anything(), exerciseCount: 1, setCount: 3,
+        participants: [{ id: friend, exerciseCount: 1, setCount: 3 }, { id: buddy, exerciseCount: 0, setCount: 0 }],
       });
       const page = await dashboard.list(me, { page: feed.items.indexOf(cards[0]) + 1, limit: 1 });
       expect(page.items[0].workout).toEqual(cards[0].workout);
@@ -954,7 +955,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     const cards = feed.items.filter(item => item.liveWorkout?.id === id);
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({
-      type: "friendWorkoutActive", liveWorkout: { name: "se****", participants: [{ id: buddy }, { id: friend }] },
+      type: "friendWorkoutActive", liveWorkout: { name: "se****", exerciseCount: 0, setCount: 0, participants: [{ id: buddy }, { id: friend }] },
     });
     expect(cards[0].liveWorkout.participants[1]).not.toHaveProperty("exercises");
     expect(feed.items.slice(0, 4).map(item => item.type)).toEqual(["weeklySummary", "teamCalendar", "radar", "friendWorkoutActive"]);
@@ -968,7 +969,14 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     expect((await dashboard.preview(me, id)).participants).toMatchObject([
       { id: buddy, exercises: [] }, { id: friend, exercises: [{ sets: [{ reps: 6, weight: 42.5 }] }] },
     ]);
+    const shared = await insert(
+      "INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) SELECT block_id,$2,exercise_id FROM workout_block_exercises WHERE id=$1",
+      assignment, buddy,
+    );
+    await insert("INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps) VALUES ($1,1,6)", shared);
+    expect(await dashboard.preview(me, id)).toMatchObject({ exerciseCount: 1, setCount: 2 });
     await pool.query("DELETE FROM friendships WHERE sender_id=$1 AND receiver_id=$2", [me, friend]);
+    expect(await dashboard.preview(me, id)).toMatchObject({ exerciseCount: 1, setCount: 1 });
     expect((await dashboard.preview(me, id)).participants).toMatchObject([{ id: buddy }]);
     await pool.query("DELETE FROM friendships WHERE sender_id=$1 AND receiver_id=$2", [buddy, me]);
     await expect(dashboard.preview(me, id)).rejects.toMatchObject({ status: 404 });
