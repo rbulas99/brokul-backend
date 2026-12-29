@@ -1,3 +1,4 @@
+import { historySummaryColumns, toHistorySummary } from "../workouts/history-summary";
 import { maskWorkoutName } from "../workouts/workout-name";
 import { Injectable } from "@nestjs/common";
 import { and, eq, or, sql } from "drizzle-orm";
@@ -209,6 +210,7 @@ export class FriendsService {
     const [weightHistory, recentWorkouts] = await Promise.all([
       this.getFriendWeightHistory(friendUserId),
       this.getFriendRecentWorkouts(
+        currentUserId,
         friendUserId,
         Boolean(friend.show_workout_names_to_friends),
       ),
@@ -355,6 +357,7 @@ export class FriendsService {
   }
 
   private async getFriendRecentWorkouts(
+    currentUserId: string,
     friendUserId: string,
     showWorkoutNamesToFriends: boolean,
   ) {
@@ -365,6 +368,7 @@ export class FriendsService {
         w.status,
         w.started_at,
         w.completed_at,
+        ${historySummaryColumns(friendUserId, currentUserId)},
         COUNT(DISTINCT wb.id)::int AS blocks_count
       FROM workouts w
       JOIN workout_participants wp
@@ -382,8 +386,7 @@ export class FriendsService {
       id: row.id,
       name: showWorkoutNamesToFriends ? row.name : maskWorkoutName(row.name),
       status: row.status,
-      startedAt: row.started_at,
-      completedAt: row.completed_at,
+      ...toHistorySummary(row),
       blocksCount: Number(row.blocks_count ?? 0),
     }));
   }

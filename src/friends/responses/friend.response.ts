@@ -1,6 +1,6 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { FriendSearchStatus, FriendshipStatus } from "../friendship-status";
-import { WorkoutStatus } from "../../workouts/workout-status";
+import { WorkoutListItemResponseDto } from "../../workouts/responses/workout-list-item.response";
 
 export class FriendPreviewDto {
   @ApiProperty({ format: "uuid" })
@@ -54,25 +54,7 @@ export class FriendWeightHistoryResponseDto {
   weight: number;
 }
 
-export class FriendRecentWorkoutResponseDto {
-  @ApiProperty({ format: "uuid" })
-  id: string;
-
-  @ApiProperty({ example: "Push day" })
-  name: string;
-
-  @ApiProperty({ enum: WorkoutStatus, example: WorkoutStatus.COMPLETED })
-  status: WorkoutStatus;
-
-  @ApiProperty({ nullable: true, format: "date-time" })
-  startedAt: Date | null;
-
-  @ApiProperty({ nullable: true, format: "date-time" })
-  completedAt: Date | null;
-
-  @ApiProperty({ example: 4 })
-  blocksCount: number;
-}
+export class FriendRecentWorkoutResponseDto extends WorkoutListItemResponseDto {}
 
 export class FriendProfileResponseDto extends FriendPreviewDto {
   @ApiProperty({ nullable: true, example: "Lubię trening siłowy i bieganie." })

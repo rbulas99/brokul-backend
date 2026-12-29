@@ -1,3 +1,5 @@
+import { FriendsService } from "../src/friends/friends.service";
+import { UsersService } from "../src/users/users.service";
 import { execFileSync } from "child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { Pool } from "pg";
@@ -17,6 +19,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
   let directory: string;
   let pool: Pool;
   let templates: WorkoutTemplatesService;
+  let friends: FriendsService;
   let workouts: WorkoutsService;
   let exercises: ExercisesService;
   let plans: PlannedWorkoutsService;
@@ -94,6 +97,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     });
     const db = { db: drizzle(pool), pool } as DatabaseService;
     templates = new WorkoutTemplatesService(db);
+    friends = new FriendsService(db, new UsersService(db));
     workouts = new WorkoutsService(db);
     exercises = new ExercisesService(db);
     plans = new PlannedWorkoutsService(db);
@@ -921,7 +925,13 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     ]));
     const list = await workouts.list(friend, { limit: 100 });
     expect(list.items.find(item => item.id === id)).toMatchObject({
-      exerciseCount: 2, blocksCount: 4, participants: entry.participants, durationSeconds: 3600,
+      exerciseCount: 2, setCount: 3, blocksCount: 4, participants: entry.participants, durationSeconds: 3600,
+    });
+    const mine = await workouts.list(viewer, { limit: 100 });
+    expect(mine.items.find(item => item.id === id)).toMatchObject({ exerciseCount: 1, setCount: 1 });
+    const profile = await friends.getFriendProfile(viewer, friend);
+    expect(profile.recentWorkouts.find(item => item.id === id)).toMatchObject({
+      exerciseCount: 2, setCount: 3, participants: entry.participants,
     });
     await pool.query("UPDATE workouts SET started_at=NULL WHERE id=$1", [id]);
     expect((await exercises.history(friend, press, {})).items[0].durationSeconds).toBeNull();

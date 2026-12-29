@@ -20,8 +20,11 @@ export class WorkoutHistorySummaryDto {
   @ApiProperty({ type: Number, nullable: true, example: 3600 })
   durationSeconds: number | null;
 
-  @ApiProperty({ example: 4, description: "Distinct exercises with recorded sets for the current user" })
+  @ApiProperty({ example: 4, description: "Distinct exercises with recorded sets for this participant" })
   exerciseCount: number;
+
+  @ApiProperty({ example: 20, description: "Recorded sets for this participant, including warm-ups" })
+  setCount: number;
 }
 
 export class WorkoutListItemResponseDto extends WorkoutHistorySummaryDto {
