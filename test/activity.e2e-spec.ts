@@ -133,7 +133,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     }
   }, 30000);
 
-  it("shows only the newest pending invite while keeping all plans in calendar order", async () => {
+  it("pins the newest unanswered invitation or the next accepted plan before pagination", async () => {
     const input = { date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend] };
     await plans.create(viewer, input);
     const latest = await plans.create(viewer, { ...input, date: "2099-01-20" });
@@ -145,6 +145,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     expect(firstFeed.items[0].invitation.id).toBe(latest.id);
     const [plan, newerPlan] = firstFeed.items.find(item => item.teamCalendar).teamCalendar.plans;
     expect(newerPlan.id).toBe(latest.id);
+    const ownFeed = await dashboard.list(viewer, { page: 1, limit: 1 });
+    expect(ownFeed.items[0].invitation).toMatchObject({ id: plan.id, status: "ACCEPTED", creatorId: viewer });
     await plans.respond(friend, latest.id, false);
     expect(plan).toMatchObject({ date: input.date, from: input.from, to: input.to, status: "PENDING" });
     expect((await dashboard.list(friend, { page: 1, limit: 1 })).items[0].invitation).toEqual(plan);
@@ -155,10 +157,15 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     await expect(plans.respond(friend, plan.id, false)).rejects.toMatchObject({ status: 404 });
     const feed = await dashboard.list(friend, { page: 1, limit: 20 });
     expect(feed.items.find(item => item.teamCalendar).teamCalendar.plans[0].status).toBe("ACCEPTED");
-    expect(feed.items.some(item => item.invitation)).toBe(false);
-    await plans.cancel(viewer, plan.id);
-    const next = await plans.create(viewer, input);
+    expect(feed.items[0].invitation).toMatchObject({ id: plan.id, status: "ACCEPTED" });
+    expect(feed.items.filter(item => item.invitation)).toHaveLength(1);
+    expect((await dashboard.list(friend, { page: 2, limit: 1 })).items[0].type).toBe("weeklySummary");
+    const next = await plans.create(viewer, { ...input, from: "18:30" });
+    expect((await dashboard.list(friend, {})).items[0].invitation.id).toBe(next.id);
     await plans.respond(friend, next.id, false);
+    expect((await dashboard.list(friend, {})).items[0].invitation.id).toBe(plan.id);
+    await plans.cancel(viewer, plan.id);
+    expect((await dashboard.list(friend, {})).items[0].type).toBe("weeklySummary");
     expect(await plans.upcoming(friend)).toEqual([]);
     await plans.cancel(viewer, next.id);
   });
