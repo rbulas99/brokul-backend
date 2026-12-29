@@ -2,6 +2,7 @@ import { execFileSync } from "child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { PlannedWorkoutsService } from "../src/planned-workouts/planned-workouts.service";
 import { DashboardService } from "../src/dashboard/dashboard.service";
 import { DatabaseService } from "../src/database/database.service";
 import { BODY_PARTS } from "../src/exercises/body-part";
@@ -18,6 +19,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
   let templates: WorkoutTemplatesService;
   let workouts: WorkoutsService;
   let exercises: ExercisesService;
+  let plans: PlannedWorkoutsService;
   let dashboard: DashboardService;
   let profile: ProfileService;
   let viewer: string,
@@ -94,7 +96,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     templates = new WorkoutTemplatesService(db);
     workouts = new WorkoutsService(db);
     exercises = new ExercisesService(db);
-    dashboard = new DashboardService(db, exercises);
+    plans = new PlannedWorkoutsService(db);
+    dashboard = new DashboardService(db, exercises, plans);
     profile = new ProfileService(db);
     for (const file of readdirSync("migrations")
       .filter((f) => f.endsWith(".sql"))
@@ -129,6 +132,52 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       );
     }
   }, 30000);
+
+  it("shows only the newest pending invite while keeping all plans in calendar order", async () => {
+    const input = { date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend] };
+    await plans.create(viewer, input);
+    const latest = await plans.create(viewer, { ...input, date: "2099-01-20" });
+    const firstFeed = await dashboard.list(friend, { page: 1, limit: 20 });
+    expect(firstFeed.items.filter(item => item.invitation)).toHaveLength(1);
+    expect(firstFeed.items[0].invitation.id).toBe(latest.id);
+    const [plan, newerPlan] = firstFeed.items.find(item => item.teamCalendar).teamCalendar.plans;
+    expect(newerPlan.id).toBe(latest.id);
+    await plans.respond(friend, latest.id, false);
+    expect(plan).toMatchObject({ date: input.date, from: input.from, to: input.to, status: "PENDING" });
+    expect((await dashboard.list(friend, { page: 1, limit: 1 })).items[0].invitation).toEqual(plan);
+    await plans.cancel(viewer, latest.id);
+    await expect(plans.respond(viewer, plan.id, false)).rejects.toMatchObject({ status: 404 });
+    await expect(plans.cancel(friend, plan.id)).rejects.toMatchObject({ status: 404 });
+    await plans.respond(friend, plan.id, true);
+    await expect(plans.respond(friend, plan.id, false)).rejects.toMatchObject({ status: 404 });
+    const feed = await dashboard.list(friend, { page: 1, limit: 20 });
+    expect(feed.items.find(item => item.teamCalendar).teamCalendar.plans[0].status).toBe("ACCEPTED");
+    expect(feed.items.some(item => item.invitation)).toBe(false);
+    await plans.cancel(viewer, plan.id);
+    const next = await plans.create(viewer, input);
+    await plans.respond(friend, next.id, false);
+    expect(await plans.upcoming(friend)).toEqual([]);
+    await plans.cancel(viewer, next.id);
+  });
+
+  it("respects template access, Warsaw time and expired invitations", async () => {
+    const templateId = await insert("INSERT INTO workout_templates(user_id,name) VALUES ($1,'Private')", viewer);
+    const input = { date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend], templateId };
+    await expect(plans.create(friend, { ...input, participants: [viewer] }))
+      .rejects.toMatchObject({ code: "WORKOUT_TEMPLATE_NOT_FOUND" });
+    await expect(plans.create(viewer, { ...input, date: "2099-03-29", from: "02:30" }))
+      .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const first = await plans.create(viewer, input);
+    expect((await plans.upcoming(viewer))[0].templateId).toBe(templateId);
+    expect((await plans.upcoming(friend))[0].templateName).toBeNull();
+    await pool.query("UPDATE planned_workouts SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' WHERE id = $1", [first.id]);
+    await expect(plans.respond(friend, first.id, true)).rejects.toMatchObject({ status: 404 });
+    const second = await plans.create(viewer, input);
+    expect((await plans.upcoming(friend)).map(plan => plan.id)).toEqual([second.id]);
+    await plans.cancel(viewer, first.id);
+    await plans.cancel(viewer, second.id);
+    await pool.query("DELETE FROM workout_templates WHERE id = $1", [templateId]);
+  });
 
   afterAll(async () => {
     if (pool) {

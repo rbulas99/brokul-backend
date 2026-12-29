@@ -1,3 +1,4 @@
+import { PlanDto } from "../../planned-workouts/planned-workouts.dto";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { BodyPart } from "../../exercises/body-part";
 import { ExerciseRankingResponseDto } from "../../exercises/dto/exercise-ranking-response.dto";
@@ -9,6 +10,7 @@ export enum DashboardItemType {
   FRIEND_WORKOUT_COMPLETED = "friendWorkoutCompleted",
   FRIEND_PERSONAL_BEST = "friendPersonalBest",
   RADAR = "radar",
+  WORKOUT_INVITATION = "workoutInvitation",
   TEAM_CALENDAR = "teamCalendar",
   WEEKLY_SUMMARY = "weeklySummary",
 }
@@ -36,6 +38,9 @@ export class TeamCalendarDayDto {
 }
 
 export class TeamCalendarDto {
+  @ApiPropertyOptional({ type: [PlanDto] })
+  plans?: PlanDto[];
+
   @ApiProperty({ format: "date", description: "Current date in Europe/Warsaw" })
   today: string;
 
@@ -168,6 +173,9 @@ export class DashboardItemResponseDto {
 
   @ApiPropertyOptional({ description: "Global ranking slot in the feed" })
   rankingPosition?: number;
+
+  @ApiPropertyOptional({ type: PlanDto })
+  invitation?: PlanDto;
 
   @ApiPropertyOptional({ type: TeamCalendarDto })
   teamCalendar?: TeamCalendarDto;

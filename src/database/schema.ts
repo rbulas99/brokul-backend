@@ -315,3 +315,22 @@ export const workoutTemplateShares = pgTable(
     friendshipIdx: index("workout_template_shares_friendship_idx").on(table.friendshipId),
   }),
 );
+
+export const plannedWorkouts = pgTable("planned_workouts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  creatorId: uuid("creator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 120 }),
+  templateId: uuid("template_id").references(() => workoutTemplates.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+});
+
+export const plannedWorkoutMembers = pgTable("planned_workout_members", {
+  planId: uuid("plan_id").notNull().references(() => plannedWorkouts.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: text("status").notNull(),
+}, table => ({
+  pk: primaryKey({ columns: [table.planId, table.userId] }),
+  member: index("planned_member_idx").on(table.userId),
+}));

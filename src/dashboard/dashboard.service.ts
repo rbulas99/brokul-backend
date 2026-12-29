@@ -1,3 +1,5 @@
+import { PlannedWorkoutsService } from "../planned-workouts/planned-workouts.service";
+import { PlanDto } from "../planned-workouts/planned-workouts.dto";
 import { maskWorkoutName } from "../workouts/workout-name";
 import { Injectable } from "@nestjs/common";
 import { sql } from "drizzle-orm";
@@ -55,6 +57,7 @@ type DashboardItem = {
   };
   ranking?: ExerciseRankingResponseDto[];
   radar?: DashboardRadarResponseDto[];
+  invitation?: PlanDto;
   teamCalendar?: TeamCalendarDto;
   rankingPosition?: number;
   weeklySummary?: {
@@ -80,6 +83,7 @@ export class DashboardService {
   constructor(
     private readonly db: DatabaseService,
     private readonly exercises: ExercisesService,
+    private readonly plans: PlannedWorkoutsService,
   ) {}
 
   private async getRadar(currentUserId: string, periodEnd: Date): Promise<DashboardRadarResponseDto[]> {
@@ -225,7 +229,7 @@ export class DashboardService {
     const now = new Date(Date.now());
     const cutoff = new Date(now.getTime() - RECENCY_DAYS * 86_400_000);
 
-    const [active, avatars, rankings, workouts, personalBests, weeklySummaries] =
+    const [active, avatars, rankings, workouts, personalBests, weeklySummaries, plans] =
       await Promise.all([
         this.activeWorkouts(currentUserId),
         this.getRecentAvatarUpdates(currentUserId, cutoff),
@@ -233,6 +237,7 @@ export class DashboardService {
         this.getRecentCompletedWorkouts(currentUserId, cutoff),
         this.getRecentPersonalBests(currentUserId, cutoff),
         this.getWeeklySummaries(currentUserId, cutoff, now),
+        this.plans.upcoming(currentUserId),
       ]);
 
     const events = [
@@ -248,6 +253,9 @@ export class DashboardService {
 
     // Reserve global slots before pagination so special cards never restart on page two.
     const items: DashboardItem[] = [];
+    // Upcoming plans arrive newest first. Only the calendar uses workout dates.
+    const invitation = plans.find(plan => plan.status === "PENDING");
+    if (invitation) items.push({ type: DashboardItemType.WORKOUT_INVITATION, invitation, occurredAt: null, priority: 0 });
     const lastBest = new Map<string, number>();
     let nextRanking = 0;
     const liveCards: DashboardItem[] = active.map(liveWorkout => ({
@@ -271,6 +279,9 @@ export class DashboardService {
         items.push(rankings[nextRanking++ % rankings.length]);
       }
     }
+    if (plans.length && !items.some(item => item.type === DashboardItemType.TEAM_CALENDAR)) {
+      items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });
+    }
     const paged = items.slice(
       pagination.offset,
       pagination.offset + pagination.limit,
@@ -293,7 +304,13 @@ export class DashboardService {
       }),
     ]);
     if (radar) radar.radar = radarData;
-    if (calendar) calendar.teamCalendar = calendarData;
+    if (calendar) {
+      calendar.teamCalendar = calendarData;
+      if (plans.length) {
+        calendar.teamCalendar.plans = plans.sort((a, b) =>
+          a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
+      }
+    }
     return {
       // The client de-duplicates by key. Recurring rankings must retain their own slots.
       items: paged.map((item, index) => item.type === DashboardItemType.EXERCISE_RANKING
