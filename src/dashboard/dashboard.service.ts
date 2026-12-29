@@ -62,11 +62,9 @@ type DashboardItem = {
   rankingPosition?: number;
   weeklySummary?: {
     workoutCount: number;
-    participants: Array<{
-      id: string;
-      username: string;
-      avatarUrl: string;
-    }>;
+    setCount: number;
+    exerciseCount: number;
+    durationMinutes: number;
     favoriteExercise?: {
       id: string;
       namePl: string;
@@ -553,18 +551,19 @@ export class DashboardService {
           interval '7 days'
         ) AS monday
       ), sessions AS (
-        SELECT weeks.starts_at, w.id
+        SELECT weeks.starts_at, w.id,
+          CASE WHEN w.started_at <= w.completed_at
+            THEN EXTRACT(EPOCH FROM w.completed_at - w.started_at) ELSE 0 END AS seconds
         FROM weeks
         JOIN workouts w ON w.completed_at >= weeks.starts_at AND w.completed_at < weeks.ends_at
         JOIN workout_participants p ON p.workout_id = w.id AND p.user_id = ${currentUserId}
         WHERE w.status = ${WorkoutStatus.COMPLETED} AND w.completed_at <= ${now}
-      ), partners AS (
-        SELECT DISTINCT s.starts_at, u.id, u.username, u.avatar_url
-        FROM sessions s
-        JOIN workout_participants p ON p.workout_id = s.id AND p.user_id <> ${currentUserId}
-        JOIN users u ON u.id = p.user_id
-      ), favorites AS (
-        SELECT DISTINCT ON (s.starts_at) s.starts_at, e.id, e.name_pl, e.name_en, COUNT(*)::int AS set_count
+      ), durations AS (
+        SELECT starts_at, COUNT(*)::int AS workout_count, FLOOR(SUM(seconds) / 60)::int AS minutes
+        FROM sessions GROUP BY starts_at
+      ), exercise_counts AS (
+        SELECT s.starts_at, e.id, e.name_pl, e.name_en, COUNT(*)::int AS set_count,
+          COUNT(DISTINCT s.id) AS workout_count
         FROM sessions s
         JOIN workout_blocks b ON b.workout_id = s.id
         JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = ${currentUserId}
@@ -573,13 +572,20 @@ export class DashboardService {
         WHERE NOT t.is_warming AND NOT t.is_prefilled
           AND num_nonnulls(t.reps, t.weight, t.duration_seconds) > 0
         GROUP BY s.starts_at, e.id
-        ORDER BY s.starts_at, COUNT(*) DESC, e.name_en, e.id
+      ), exercise_stats AS (
+        SELECT DISTINCT ON (starts_at) starts_at, id, name_pl, name_en, set_count,
+          (SUM(set_count) OVER (PARTITION BY starts_at))::int AS total_sets,
+          (SUM(workout_count) OVER (PARTITION BY starts_at))::int AS total_exercises
+        FROM exercise_counts
+        ORDER BY starts_at, set_count DESC, name_en, id
       )
       SELECT w.starts_at, LEAST(w.ends_at - interval '1 millisecond', ${now}::timestamptz) AS period_end,
-        (SELECT COUNT(*)::int FROM sessions s WHERE s.starts_at = w.starts_at) AS workout_count,
-        (SELECT json_agg(p ORDER BY p.username) FROM partners p WHERE p.starts_at = w.starts_at) AS partners,
+        COALESCE(d.workout_count, 0) AS workout_count, COALESCE(d.minutes, 0) AS minutes,
+        COALESCE(f.total_sets, 0) AS total_sets, COALESCE(f.total_exercises, 0) AS total_exercises,
         f.id, f.name_pl, f.name_en, f.set_count
-      FROM weeks w LEFT JOIN favorites f ON f.starts_at = w.starts_at
+      FROM weeks w
+      LEFT JOIN durations d ON d.starts_at = w.starts_at
+      LEFT JOIN exercise_stats f ON f.starts_at = w.starts_at
       ORDER BY w.starts_at DESC
     `);
     return getRows(result).map((row): DashboardItem => ({
@@ -588,11 +594,9 @@ export class DashboardService {
       occurredAt: new Date(row.period_end),
       weeklySummary: {
         workoutCount: row.workout_count,
-        participants: (row.partners ?? []).map((p: { id: string; username: string; avatar_url: string | null }) => ({
-          id: p.id,
-          username: p.username,
-          avatarUrl: avatarPath(p.avatar_url),
-        })),
+        setCount: row.total_sets,
+        exerciseCount: row.total_exercises,
+        durationMinutes: row.minutes,
         favoriteExercise: row.id ? { id: row.id, namePl: row.name_pl, nameEn: row.name_en } : undefined,
         favoriteExerciseSetCount: row.set_count ?? undefined,
         periodStart: new Date(row.starts_at),

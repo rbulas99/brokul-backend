@@ -269,24 +269,33 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       for (const date of ["2026-12-13T22:59:59Z", "2026-12-13T23:00:00Z", "2026-12-15T10:00:00Z"]) {
         const id = await workout(user, "calendar", 0);
         ids.push(id);
-        await pool.query("UPDATE workouts SET completed_at=$2 WHERE id=$1", [id, date]);
+        await pool.query("UPDATE workouts SET completed_at=$2, started_at=$2::timestamptz - interval '30 minutes 30 seconds' WHERE id=$1", [id, date]);
       }
       await insert("INSERT INTO workout_participants(workout_id,user_id) VALUES ($1,$2)", ids[0], friend);
-      const b = await insert("INSERT INTO workout_blocks(workout_id,position) VALUES ($1,1)", ids[0]);
-      const a = await insert("INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)", b, user, lift);
-      await insert("INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps) VALUES ($1,1,6)", a);
+      for (const id of ids) {
+        const b = await insert("INSERT INTO workout_blocks(workout_id,position) VALUES ($1,1)", id);
+        const a = await insert("INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)", b, user, lift);
+        await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,is_warming,is_prefilled)
+          VALUES ($1,1,6,false,false), ($1,2,8,false,false), ($1,3,4,true,false),
+                 ($1,4,8,false,true), ($1,5,NULL,false,false)`, [a]);
+        if (id === ids[0]) {
+          const other = await insert("INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)", b, friend, lift);
+          await insert("INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps) VALUES ($1,1,6)", other);
+        }
+      }
       const { items } = await dashboard.list(user, {});
       const weeks = items.filter(item => item.weeklySummary).map(item => item.weeklySummary);
       expect(weeks[0]).toMatchObject({
         periodStart: new Date("2026-12-13T23:00:00Z"), periodEnd: new Date(now),
-        workoutCount: 2, participants: [],
+        workoutCount: 2, setCount: 4, exerciseCount: 2, durationMinutes: 61,
       });
-      expect(weeks[0].favoriteExercise).toBeUndefined();
+      expect(weeks[0]).not.toHaveProperty("participants");
       expect(weeks[1]).toMatchObject({
         periodStart: new Date("2026-12-06T23:00:00Z"), periodEnd: new Date("2026-12-13T22:59:59.999Z"),
-        workoutCount: 1, participants: [{ id: friend }], favoriteExercise: { id: lift }, favoriteExerciseSetCount: 1,
+        workoutCount: 1, setCount: 2, exerciseCount: 1, durationMinutes: 30,
+        favoriteExercise: { id: lift }, favoriteExerciseSetCount: 2,
       });
-      expect(weeks[2].workoutCount).toBe(0);
+      expect(weeks[2]).toMatchObject({ workoutCount: 0, setCount: 0, exerciseCount: 0, durationMinutes: 0 });
       expect(items[2].type).toBe("radar");
       expect(weeks.every((week, i) => !i || week.periodEnd.getTime() + 1 === weeks[i-1].periodStart.getTime())).toBe(true);
     } finally {

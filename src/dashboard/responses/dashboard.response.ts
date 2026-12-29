@@ -139,8 +139,14 @@ export class DashboardWeeklySummaryDto {
   @ApiProperty({ example: 3 })
   workoutCount: number;
 
-  @ApiProperty({ type: () => DashboardFriendDto, isArray: true })
-  participants: DashboardFriendDto[];
+  @ApiProperty({ example: 36, description: "Recorded working sets" })
+  setCount: number;
+
+  @ApiProperty({ example: 12, description: "Distinct exercises per workout, summed across the week" })
+  exerciseCount: number;
+
+  @ApiProperty({ example: 155, description: "Full minutes across completed workouts" })
+  durationMinutes: number;
 
   @ApiPropertyOptional({ type: () => DashboardExerciseDto })
   favoriteExercise?: DashboardExerciseDto;
