@@ -32,7 +32,7 @@ export class DashboardController {
     return this.dashboard.preview(req.user.id, id);
   }
 
-  @ApiOperation({ summary: "List live workouts, activity, weekly summaries, body part radar (third) and team calendar (fourth)" })
+  @ApiOperation({ summary: "Latest pending invitation, current week, team calendar, training profile and activity grouped by workout" })
   @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
   @ApiQuery({ name: "limit", required: false, type: Number, example: 20 })
   @ApiOkResponse({ type: DashboardItemResponseDto, isArray: true })

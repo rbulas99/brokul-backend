@@ -85,7 +85,16 @@ export class LiveWorkoutDto {
   @ApiProperty({ type: [LiveParticipantDto] }) participants: LiveParticipantDto[];
 }
 
+export class CompletedParticipantDto extends DashboardFriendDto {
+  @ApiProperty({ minimum: 0 })
+  exerciseCount: number;
+}
+
 export class DashboardWorkoutDto {
+  @ApiPropertyOptional({ type: [CompletedParticipantDto] })
+  participants?: CompletedParticipantDto[];
+
+
   @ApiProperty({ format: "uuid" })
   id: string;
 

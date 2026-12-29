@@ -139,6 +139,9 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     const latest = await plans.create(viewer, { ...input, date: "2099-01-20" });
     const firstFeed = await dashboard.list(friend, { page: 1, limit: 20 });
     expect(firstFeed.items.filter(item => item.invitation)).toHaveLength(1);
+    expect(firstFeed.items.slice(0, 4).map(item => item.type)).toEqual([
+      "workoutInvitation", "weeklySummary", "teamCalendar", "radar",
+    ]);
     expect(firstFeed.items[0].invitation.id).toBe(latest.id);
     const [plan, newerPlan] = firstFeed.items.find(item => item.teamCalendar).teamCalendar.plans;
     expect(newerPlan.id).toBe(latest.id);
@@ -282,7 +285,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       const me = await user("calendar-owner");
       const buddy = await user("calendar-buddy");
       const pending = await user("calendar-pending");
-      const read = async () => (await dashboard.list(me, { page: 4, limit: 1 })).items[0].teamCalendar;
+      const read = async () => (await dashboard.list(me, { page: 2, limit: 1 })).items[0].teamCalendar;
       expect(await read()).toEqual({ today: "2026-12-16", days: [] });
       await pool.query("UPDATE users SET avatar_url='/uploads/avatars/buddy.jpg' WHERE id=$1", [buddy]);
       await insert("INSERT INTO friendships(sender_id,receiver_id,status) VALUES ($1,$2,'ACCEPTED')", buddy, me);
@@ -309,6 +312,32 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       ]);
     } finally {
       clock.mockRestore();
+    }
+  });
+
+  it("groups a completed session before pagination and includes only accepted friends", async () => {
+    const makeUser = (name: string) => insert(`INSERT INTO users(username,username_ci,email,email_ci,password_hash)
+      VALUES ($1::text,$1::text,$1::text,$1::text,'x')`, name);
+    const me = await makeUser("groupViewer");
+    const buddy = await makeUser("groupBuddy");
+    const outsider = await makeUser("groupPending");
+    await pool.query(`INSERT INTO friendships(sender_id,receiver_id,status)
+      VALUES ($1,$2,'ACCEPTED'),($3,$1,'ACCEPTED'),($1,$4,'PENDING')`, [me, friend, buddy, outsider]);
+    await pool.query("UPDATE users SET show_workout_names_to_friends=false WHERE id=$1", [buddy]);
+    await pool.query("INSERT INTO workout_participants(workout_id,user_id) VALUES ($1,$2),($1,$3)", [newer, buddy, outsider]);
+    try {
+      const feed = await dashboard.list(me, { limit: 50 });
+      const cards = feed.items.filter(i => i.type === "friendWorkoutCompleted" && i.workout.id === newer);
+      expect(cards).toHaveLength(1);
+      expect(cards[0].workout).toMatchObject({
+        name: "se*****",
+        participants: [{ id: friend, exerciseCount: 1 }, { id: buddy, exerciseCount: 0 }],
+      });
+      const page = await dashboard.list(me, { page: feed.items.indexOf(cards[0]) + 1, limit: 1 });
+      expect(page.items[0].workout).toEqual(cards[0].workout);
+      expect(page.meta.totalCount).toBe(feed.meta.totalCount);
+    } finally {
+      await pool.query("DELETE FROM workout_participants WHERE workout_id=$1 AND user_id IN ($2,$3)", [newer, buddy, outsider]);
     }
   });
 
@@ -361,7 +390,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     ).toEqual(["secret2", "secret2", "secret1"]);
     expect(visible.items[0].type).toBe("weeklySummary");
     expect(visible.items[2].type).toBe("radar");
-    expect(visible.items[3].type).toBe("teamCalendar");
+    expect(visible.items[1].type).toBe("teamCalendar");
     expect(visible.items[4].type).toBe("exerciseRanking");
     expect(visible.items.find(i => i.workout).workout).toMatchObject({
       name: "secret2",
@@ -375,7 +404,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     );
     expect(pages.every(p => p.meta.totalCount === visible.meta.totalCount)).toBe(true);
     expect(pages[1].items[0].radar).toHaveLength(3);
-    expect(pages[1].items[1].teamCalendar).toBeDefined();
+    expect(pages[0].items[1].teamCalendar).toBeDefined();
     expect(pages.flatMap(p => p.items).filter(i => i.type === "teamCalendar")).toHaveLength(1);
     expect(pages.flatMap(p => p.items).filter(i => i.type === "radar")).toHaveLength(1);
     const items = pages.flatMap((p) => p.items);
@@ -835,7 +864,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       type: "friendWorkoutActive", liveWorkout: { name: "se****", participants: [{ id: buddy }, { id: friend }] },
     });
     expect(cards[0].liveWorkout.participants[1]).not.toHaveProperty("exercises");
-    expect(feed.items.slice(2, 4).map(item => item.type)).toEqual(["radar", "teamCalendar"]);
+    expect(feed.items.slice(0, 4).map(item => item.type)).toEqual(["weeklySummary", "teamCalendar", "radar", "friendWorkoutActive"]);
     const initial = await dashboard.preview(me, id);
     await expect(workouts.getById(me, id)).rejects.toMatchObject({ status: 403 });
     expect((await workouts.getById(me, id, "preview")).name).toBe("se****");

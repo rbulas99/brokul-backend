@@ -20,11 +20,10 @@ import {
 } from "../common/pagination/pagination";
 import { ListDashboardDto } from "./dto/list-dashboard.dto";
 import { BODY_PARTS } from "../exercises/body-part";
-import { LiveWorkoutDto, DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
+import { CompletedParticipantDto, LiveWorkoutDto, DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
 
 const RECENCY_DAYS = 30;
 const RANKING_INTERVAL = 5;
-const RADAR_POSITION = 3;
 const PERSONAL_BEST_INTERVAL = 5;
 
 type DashboardItem = {
@@ -46,6 +45,7 @@ type DashboardItem = {
     id: string;
     name: string;
     completedAt: Date | null;
+    participants?: CompletedParticipantDto[];
     exerciseCount?: number;
     durationSeconds?: number | null;
   };
@@ -240,9 +240,10 @@ export class DashboardService {
         this.plans.upcoming(currentUserId),
       ]);
 
+    const [currentWeek, ...pastWeeks] = weeklySummaries;
     const events = [
       ...avatars,
-      ...weeklySummaries,
+      ...pastWeeks,
       ...workouts,
       ...personalBests,
     ].sort(
@@ -256,8 +257,17 @@ export class DashboardService {
     // Upcoming plans arrive newest first. Only the calendar uses workout dates.
     const invitation = plans.find(plan => plan.status === "PENDING");
     if (invitation) items.push({ type: DashboardItemType.WORKOUT_INVITATION, invitation, occurredAt: null, priority: 0 });
+    if (currentWeek) items.push(currentWeek);
+    items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });
+    items.push({ type: DashboardItemType.RADAR, occurredAt: null, priority: 0 });
     const lastBest = new Map<string, number>();
     let nextRanking = 0;
+    const insertRankingIfDue = () => {
+      if (rankings.length && (items.length + 1) % RANKING_INTERVAL === 0) {
+        items.push(rankings[nextRanking++ % rankings.length]);
+      }
+    };
+    insertRankingIfDue();
     const liveCards: DashboardItem[] = active.map(liveWorkout => ({
       type: DashboardItemType.FRIEND_WORKOUT_ACTIVE,
       liveWorkout,
@@ -271,16 +281,7 @@ export class DashboardService {
         lastBest.set(event.friend.id, items.length);
       }
       items.push(event);
-      if (items.length === RADAR_POSITION - 1) {
-        items.push({ type: DashboardItemType.RADAR, occurredAt: null, priority: 0 });
-        items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });
-      }
-      if (rankings.length && (items.length + 1) % RANKING_INTERVAL === 0) {
-        items.push(rankings[nextRanking++ % rankings.length]);
-      }
-    }
-    if (plans.length && !items.some(item => item.type === DashboardItemType.TEAM_CALENDAR)) {
-      items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });
+      insertRankingIfDue();
     }
     const paged = items.slice(
       pagination.offset,
@@ -419,7 +420,7 @@ export class DashboardService {
         u.username,
         u.avatar_url,
         w.id,
-        w.name AS workout_name, u.show_workout_names_to_friends,
+        w.name AS workout_name, owner.show_workout_names_to_friends AND u.show_workout_names_to_friends AS show_name,
         w.completed_at,
         CASE WHEN w.started_at <= w.completed_at
           THEN floor(extract(epoch FROM w.completed_at - w.started_at))::int
@@ -430,7 +431,7 @@ export class DashboardService {
           JOIN workout_block_exercises a ON a.block_id = b.id AND a.user_id = u.id
           JOIN workout_exercise_sets wes ON wes.workout_block_exercise_id = a.id
           WHERE b.workout_id = w.id
-            AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
+            AND NOT wes.is_prefilled AND num_nonnulls(wes.reps, wes.weight, wes.duration_seconds) > 0
         ) AS exercise_count
       FROM friendships f
       JOIN users u ON u.id = CASE
@@ -439,34 +440,43 @@ export class DashboardService {
       END
       JOIN workout_participants wp ON wp.user_id = u.id
       JOIN workouts w ON w.id = wp.workout_id
+      JOIN users owner ON owner.id = w.created_by
       WHERE (f.sender_id = ${currentUserId} OR f.receiver_id = ${currentUserId})
       AND f.status = ${FriendshipStatus.ACCEPTED}
       AND w.status = ${WorkoutStatus.COMPLETED}
       AND w.completed_at IS NOT NULL
       AND w.completed_at >= ${cutoff}
-      ORDER BY w.completed_at DESC, w.id, u.id
+      ORDER BY w.completed_at DESC, w.id, u.username, u.id
     `);
 
-    return getRows(result).map(
-      (row) =>
-        ({
+    const cards = new Map<string, DashboardItem>();
+    for (const row of getRows(result)) {
+      const friend = { id: row.friend_id, username: row.username, avatarUrl: avatarPath(row.avatar_url) };
+      let card = cards.get(row.id);
+      if (!card) {
+        const completedAt = new Date(row.completed_at);
+        card = {
           type: DashboardItemType.FRIEND_WORKOUT_COMPLETED,
           priority: 3,
-          occurredAt: new Date(row.completed_at),
-          friend: {
-            id: row.friend_id,
-            username: row.username,
-            avatarUrl: avatarPath(row.avatar_url),
-          },
+          occurredAt: completedAt,
+          friend,
           workout: {
             id: row.id,
-            name: row.show_workout_names_to_friends ? row.workout_name : maskWorkoutName(row.workout_name),
-            completedAt: new Date(row.completed_at),
-            exerciseCount: row.exercise_count,
+            name: row.workout_name,
+            completedAt,
             durationSeconds: row.duration_seconds,
+            participants: [],
           },
-        }) as DashboardItem,
-    );
+        };
+        cards.set(row.id, card);
+      }
+      const workout = card.workout;
+      if (!row.show_name) workout.name = maskWorkoutName(row.workout_name);
+      workout.participants.push({ ...friend, exerciseCount: row.exercise_count });
+      // Keep the legacy count only when it describes the entire card.
+      workout.exerciseCount = workout.participants.length === 1 ? row.exercise_count : undefined;
+    }
+    return Array.from(cards.values());
   }
 
   private async getRecentPersonalBests(currentUserId: string, cutoff: Date) {
@@ -570,6 +580,7 @@ export class DashboardService {
         (SELECT json_agg(p ORDER BY p.username) FROM partners p WHERE p.starts_at = w.starts_at) AS partners,
         f.id, f.name_pl, f.name_en, f.set_count
       FROM weeks w LEFT JOIN favorites f ON f.starts_at = w.starts_at
+      ORDER BY w.starts_at DESC
     `);
     return getRows(result).map((row): DashboardItem => ({
       type: DashboardItemType.WEEKLY_SUMMARY,
