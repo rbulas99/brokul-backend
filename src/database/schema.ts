@@ -319,7 +319,9 @@ export const workoutTemplateShares = pgTable(
 export const plannedWorkouts = pgTable("planned_workouts", {
   id: uuid("id").defaultRandom().primaryKey(),
   creatorId: uuid("creator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  name: varchar("name", { length: 120 }),
+  name: varchar("name", { length: 120 }).notNull(),
+  description: text("description"),
+  repeatWorkoutId: uuid("repeat_workout_id").references(() => workouts.id, { onDelete: "set null" }),
   templateId: uuid("template_id").references(() => workoutTemplates.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -333,4 +335,14 @@ export const plannedWorkoutMembers = pgTable("planned_workout_members", {
 }, table => ({
   pk: primaryKey({ columns: [table.planId, table.userId] }),
   member: index("planned_member_idx").on(table.userId),
+}));
+
+export const plannedWorkoutExercises = pgTable("planned_workout_exercises", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  planId: uuid("plan_id").notNull().references(() => plannedWorkouts.id, { onDelete: "cascade" }),
+  exerciseId: uuid("exercise_id").notNull().references(() => exercises.id, { onDelete: "restrict" }),
+  position: integer("position").notNull(),
+  setsCount: integer("sets_count").default(3).notNull(),
+}, table => ({
+  position: uniqueIndex("planned_workout_exercises_plan_id_position_key").on(table.planId, table.position),
 }));

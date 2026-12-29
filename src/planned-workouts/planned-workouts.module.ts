@@ -1,14 +1,16 @@
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from "@nestjs/common";
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { JwtGuard } from "../auth/jwt.guard";
 import { DatabaseModule } from "../database/database.module";
-import { CreatePlanDto, PlanDto, RespondDto } from "./planned-workouts.dto";
+import { CreatePlanDto, InviteDto, UpdatePlanDto, PlanDto, RespondDto } from "./planned-workouts.dto";
 import { PlannedWorkoutsService } from "./planned-workouts.service";
+
+import { WorkoutTemplateExerciseDto, UpdateTemplateExerciseDto } from "../workout-templates/dto/workout-template-exercise.dto";
 
 @ApiTags("Planned workouts")
 @ApiBearerAuth()
 @UseGuards(JwtGuard)
-@Controller("planned-workouts")
+@Controller(["planned-workout", "planned-training", "planned-workouts"])
 class PlannedWorkoutsController {
   constructor(private readonly plans: PlannedWorkoutsService) {}
 
@@ -19,8 +21,79 @@ class PlannedWorkoutsController {
   }
 
   @Post()
+  @ApiCreatedResponse({ type: PlanDto })
   create(@Req() req: any, @Body() dto: CreatePlanDto) {
     return this.plans.create(req.user.id, dto);
+  }
+
+  @Get(":id")
+  @ApiOkResponse({ type: PlanDto })
+  getById(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.plans.getById(req.user.id, id);
+  }
+
+  @Patch(":id")
+  @ApiOkResponse({ type: PlanDto })
+  update(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: UpdatePlanDto,
+  ) {
+    return this.plans.update(req.user.id, id, dto);
+  }
+
+  @Post(":id/exercises")
+  @ApiCreatedResponse({ type: PlanDto })
+  addExercise(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: WorkoutTemplateExerciseDto,
+  ) {
+    return this.plans.addExercise(req.user.id, id, dto);
+  }
+
+  @Patch(":id/exercises/:itemId")
+  @ApiOkResponse({ type: PlanDto })
+  updateExercise(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("itemId", ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdateTemplateExerciseDto,
+  ) {
+    return this.plans.updateExercise(req.user.id, id, itemId, dto);
+  }
+
+  @Delete(":id/exercises/:itemId")
+  @ApiOkResponse({ type: PlanDto })
+  removeExercise(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("itemId", ParseUUIDPipe) itemId: string,
+  ) {
+    return this.plans.removeExercise(req.user.id, id, itemId);
+  }
+
+  @Post(":id/participants")
+  @ApiCreatedResponse({ type: PlanDto })
+  invite(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: InviteDto,
+  ) {
+    return this.plans.invite(req.user.id, id, dto.participants);
+  }
+
+  @Delete(":id/participants/:userId")
+  @ApiOkResponse({ type: PlanDto })
+  removeMember(
+    @Req() req: any,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("userId", ParseUUIDPipe) userId: string,
+  ) {
+    return this.plans.removeMember(req.user.id, id, userId);
   }
 
   @Patch(":id/response")

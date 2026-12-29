@@ -134,7 +134,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
   }, 30000);
 
   it("pins the newest unanswered invitation or the next accepted plan before pagination", async () => {
-    const input = { date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend] };
+    const input = { name: "Push", date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend] };
     await plans.create(viewer, input);
     const latest = await plans.create(viewer, { ...input, date: "2099-01-20" });
     const firstFeed = await dashboard.list(friend, { page: 1, limit: 20 });
@@ -172,7 +172,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
 
   it("returns current participant avatars in plans, invitations and the calendar", async () => {
     const { id } = await plans.create(viewer, {
-      date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend],
+      name: "Push", date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend],
     });
     try {
       await pool.query("UPDATE users SET avatar_url = '/uploads/avatars/host.jpg' WHERE id = $1", [viewer]);
@@ -192,7 +192,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
 
   it("respects template access, Warsaw time and expired invitations", async () => {
     const templateId = await insert("INSERT INTO workout_templates(user_id,name) VALUES ($1,'Private')", viewer);
-    const input = { date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend], templateId };
+    const input = { name: "Push", date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend], templateId };
     await expect(plans.create(friend, { ...input, participants: [viewer] }))
       .rejects.toMatchObject({ code: "WORKOUT_TEMPLATE_NOT_FOUND" });
     await expect(plans.create(viewer, { ...input, date: "2099-03-29", from: "02:30" }))
@@ -207,6 +207,53 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     await plans.cancel(viewer, first.id);
     await plans.cancel(viewer, second.id);
     await pool.query("DELETE FROM workout_templates WHERE id = $1", [templateId]);
+  });
+
+  const schedule = { name: "Push", date: "2099-01-15", from: "18:00", to: "19:00" };
+
+  it("edits a solo plan and removes pending and accepted participants", async () => {
+    const { id, exercises } = await plans.create(viewer, schedule);
+    expect(exercises).toEqual([]);
+    try {
+      await expect(plans.getById(friend, id)).rejects.toMatchObject({ status: 404 });
+      await plans.invite(viewer, id, [friend]);
+      await expect(plans.update(friend, id, { name: "Other" })).rejects.toMatchObject({ status: 404 });
+      await expect(plans.invite(viewer, id, [friend])).rejects.toMatchObject({ code: "WORKOUT_PARTICIPANT_DUPLICATE" });
+      await plans.removeMember(viewer, id, friend);
+      await expect(plans.respond(friend, id, true)).rejects.toMatchObject({ status: 404 });
+      await plans.invite(viewer, id, [friend]);
+      await plans.respond(friend, id, true);
+      const added = await plans.addExercise(viewer, id, { exerciseId: lift, setsCount: 4 });
+      const itemId = added.exercises[0].id;
+      await plans.updateExercise(viewer, id, itemId, { setsCount: 5 });
+      expect((await plans.getById(friend, id)).exercises[0].setsCount).toBe(5);
+      await plans.addExercise(viewer, id, { exerciseId: lift });
+      const updated = await plans.removeExercise(viewer, id, itemId);
+      expect(updated.exercises).toMatchObject([{ position: 1, setsCount: 3 }]);
+      await plans.removeMember(viewer, id, friend);
+      await expect(plans.getById(friend, id)).rejects.toMatchObject({ status: 404 });
+      await expect(plans.update(viewer, id, { from: "20:00" })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      const edited = await plans.update(viewer, id, { name: "Legs", description: "Test", to: "20:00", exercises: [] });
+      expect(edited).toMatchObject({ name: "Legs", description: "Test", to: "20:00", exercises: [] });
+    } finally {
+      await plans.cancel(viewer, id);
+    }
+  });
+
+  it("copies ordered exercises and counts without sets from history or a template", async () => {
+    const repeated = await plans.create(viewer, { ...schedule, repeatWorkoutId: older });
+    expect(repeated.exercises).toMatchObject([{ exerciseId: lift, setsCount: 3 }]);
+    expect(repeated.exercises[0]).not.toHaveProperty("sets");
+    await plans.cancel(viewer, repeated.id);
+    const template = await templates.create(viewer, {
+      name: "Source", exercises: [{ exerciseId: lift, setsCount: 4 }, { exerciseId: lift, setsCount: 2 }],
+    });
+    const copied = await plans.create(viewer, { ...schedule, templateId: template.id });
+    await pool.query("DELETE FROM workout_templates WHERE id = $1", [template.id]);
+    expect((await plans.getById(viewer, copied.id)).exercises).toMatchObject([
+      { position: 1, setsCount: 4 }, { position: 2, setsCount: 2 },
+    ]);
+    await plans.cancel(viewer, copied.id);
   });
 
   afterAll(async () => {

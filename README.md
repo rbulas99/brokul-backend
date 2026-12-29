@@ -39,3 +39,44 @@ socket.emit('ping', null, (res) => console.log('pong', res));
 ```
 
 See `src/` for implementation details.
+
+## Planned workouts
+
+Run `npm run db:migrate` before using the endpoints. All routes require a bearer token.
+The base path is `/planned-workout`. The aliases `/planned-training` and `/planned-workouts` support the same routes.
+
+Create an empty plan with `POST /planned-workout`. The name and all three schedule fields are required.
+Use a future start and a later end on the same day in Europe/Warsaw.
+
+```json
+{
+  "name": "Push",
+  "description": "Chest and shoulders",
+  "date": "2099-01-15",
+  "from": "17:00",
+  "to": "18:30"
+}
+```
+
+Optionally include `participants` as an array of friend UUIDs. The creator counts toward the limit of 10 people.
+Choose at most one source when creating a plan.
+
+- `templateId` copies exercises from an accessible template.
+- `repeatWorkoutId` copies one participant's exercises from a completed workout. Use `repeatParticipantId` to select the participant.
+- `exercises` accepts an ordered array of objects like `{"exerciseId":"11111111-1111-4111-8111-111111111111","setsCount":4}`. Manual counts range from 1 to 50 and default to 3.
+
+The plan stores exercise references and set counts independently of the source. It contains no individual sets.
+Only the creator can change the plan or manage participants.
+
+| Method and path relative to the base | Action |
+| --- | --- |
+| GET / | List ongoing and upcoming plans for the current member, including pending invitations |
+| GET /:id | Read the plan and its members |
+| PATCH /:id | Edit name, description, date, from or to. Pass null to clear description. Supplying exercises replaces the list and generates new item IDs |
+| DELETE /:id | Cancel the plan |
+| POST /:id/exercises | Append one exercise object |
+| PATCH /:id/exercises/:itemId | Change exerciseId or setsCount using the plan item's id |
+| DELETE /:id/exercises/:itemId | Remove the item |
+| POST /:id/participants | Invite friends with `{"participants":["22222222-2222-4222-8222-222222222222"]}` |
+| DELETE /:id/participants/:userId | Remove an invitation or a confirmed participant |
+| PATCH /:id/response | Answer a pending invitation with `{"attending":true}` or `{"attending":false}` |
