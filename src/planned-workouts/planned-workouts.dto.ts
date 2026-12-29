@@ -41,6 +41,7 @@ export class RespondDto {
 class MemberDto {
   @ApiProperty() id: string;
   @ApiProperty() username: string;
+  @ApiProperty() avatarUrl: string;
   @ApiProperty() status: "PENDING" | "ACCEPTED" | "DECLINED";
 }
 

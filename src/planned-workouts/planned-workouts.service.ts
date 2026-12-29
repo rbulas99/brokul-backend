@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { avatarPath } from "../common/avatar";
 import { AppException } from "../common/errors/app.exception";
 import { ErrorCode } from "../common/errors/error-codes";
 import { DatabaseService } from "../database/database.service";
@@ -18,7 +19,7 @@ export class PlannedWorkoutsService {
         to_char(p.starts_at AT TIME ZONE 'Europe/Warsaw','YYYY-MM-DD') AS date,
         to_char(p.starts_at AT TIME ZONE 'Europe/Warsaw','HH24:MI') AS "from",
         to_char(p.ends_at AT TIME ZONE 'Europe/Warsaw','HH24:MI') AS "to",
-        (SELECT json_agg(json_build_object('id',u.id,'username',u.username,'status',m.status)
+        (SELECT json_agg(json_build_object('id',u.id,'username',u.username,'avatarUrl',u.avatar_url,'status',m.status)
           ORDER BY (u.id = p.creator_id) DESC, u.username)
          FROM planned_workout_members m JOIN users u ON u.id = m.user_id
          WHERE m.plan_id = p.id) AS participants
@@ -28,7 +29,11 @@ export class PlannedWorkoutsService {
         AND p.ends_at > now()
       ORDER BY p.created_at DESC, p.id DESC
     `);
-    return result.rows as unknown as PlanDto[];
+    const plans = result.rows as unknown as PlanDto[];
+    for (const plan of plans) {
+      for (const member of plan.participants) member.avatarUrl = avatarPath(member.avatarUrl);
+    }
+    return plans;
   }
 
   async create(userId: string, dto: CreatePlanDto) {

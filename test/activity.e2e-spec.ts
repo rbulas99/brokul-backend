@@ -163,6 +163,26 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     await plans.cancel(viewer, next.id);
   });
 
+  it("returns current participant avatars in plans, invitations and the calendar", async () => {
+    const { id } = await plans.create(viewer, {
+      date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend],
+    });
+    try {
+      await pool.query("UPDATE users SET avatar_url = '/uploads/avatars/host.jpg' WHERE id = $1", [viewer]);
+      const expected = [
+        { id: viewer, avatarUrl: "/uploads/avatars/host.jpg" },
+        { id: friend, avatarUrl: "/assets/default-avatar.png" },
+      ];
+      expect((await plans.upcoming(viewer))[0].participants).toMatchObject(expected);
+      const { items } = await dashboard.list(friend, {});
+      expect(items[0].invitation.participants).toMatchObject(expected);
+      expect(items.find(item => item.teamCalendar).teamCalendar.plans[0].participants).toMatchObject(expected);
+    } finally {
+      await pool.query("UPDATE users SET avatar_url = NULL WHERE id = $1", [viewer]);
+      await plans.cancel(viewer, id);
+    }
+  });
+
   it("respects template access, Warsaw time and expired invitations", async () => {
     const templateId = await insert("INSERT INTO workout_templates(user_id,name) VALUES ($1,'Private')", viewer);
     const input = { date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend], templateId };
