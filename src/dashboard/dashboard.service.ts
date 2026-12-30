@@ -253,7 +253,7 @@ export class DashboardService {
         this.getRecentCompletedWorkouts(currentUserId, cutoff),
         this.getRecentPersonalBests(currentUserId, cutoff),
         this.getPeriodSummaries(currentUserId, cutoff, now),
-        this.plans.upcoming(currentUserId),
+        this.plans.today(currentUserId),
       ]);
 
     const month = summaries.find(item => item.monthlySummary);
@@ -271,10 +271,7 @@ export class DashboardService {
 
     // Reserve global slots before pagination so special cards never restart on page two.
     const items: DashboardItem[] = [];
-    // Pick the newest unanswered invitation before sorting by training time.
-    const pending = plans.find(plan => plan.status === "PENDING");
-    const scheduled = plans.sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
-    const invitation = scheduled.find(plan => plan.isToday && plan.status === "ACCEPTED") ?? pending ?? scheduled[0];
+    const [invitation] = plans;
     if (invitation) items.push({ type: DashboardItemType.WORKOUT_INVITATION, invitation, occurredAt: null, priority: 0 });
     if (currentWeek) items.push(currentWeek);
     if (month) items.push(month);
@@ -328,7 +325,7 @@ export class DashboardService {
     if (radar) radar.radar = radarData;
     if (calendar) {
       calendar.teamCalendar = calendarData;
-      if (scheduled.length) calendar.teamCalendar.plans = scheduled;
+      if (invitation) calendar.teamCalendar.plans = [invitation];
     }
     return {
       // The client de-duplicates by key. Recurring rankings must retain their own slots.

@@ -140,38 +140,35 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     }
   }, 30000);
 
-  it("pins the newest unanswered invitation or the next accepted plan before pagination", async () => {
+  it("excludes pending invitations and future accepted plans from the feed and calendar", async () => {
     const input = { name: "Push", date: "2099-01-15", from: "18:00", to: "19:00", participants: [friend] };
-    await plans.create(viewer, input);
+    const plan = await plans.create(viewer, input);
     const latest = await plans.create(viewer, { ...input, date: "2099-01-20" });
-    const firstFeed = await dashboard.list(friend, { page: 1, limit: 20 });
-    expect(firstFeed.items.filter(item => item.invitation)).toHaveLength(1);
-    expect(firstFeed.items.filter(item => !item.monthlySummary && !item.ranking).slice(0, 4).map(item => item.type)).toEqual([
-      "workoutInvitation", "weeklySummary", "teamCalendar", "radar",
-    ]);
-    expect(firstFeed.items[0].invitation.id).toBe(latest.id);
-    const [plan, newerPlan] = firstFeed.items.find(item => item.teamCalendar).teamCalendar.plans;
-    expect(newerPlan.id).toBe(latest.id);
-    const ownFeed = await dashboard.list(viewer, { page: 1, limit: 1 });
-    expect(ownFeed.items[0].invitation).toMatchObject({ id: plan.id, status: "ACCEPTED", creatorId: viewer });
+    for (const userId of [friend, viewer]) {
+      const feed = await dashboard.list(userId, { page: 1, limit: 20 });
+      expect(feed.items.some(item => item.invitation)).toBe(false);
+      expect(feed.items.find(item => item.teamCalendar).teamCalendar.plans).toBeUndefined();
+      expect(feed.items.filter(item => !item.monthlySummary && !item.ranking).slice(0, 3).map(item => item.type)).toEqual([
+        "weeklySummary", "teamCalendar", "radar",
+      ]);
+    }
     await plans.respond(friend, latest.id, false);
-    expect(plan).toMatchObject({ date: input.date, from: input.from, to: input.to, status: "PENDING" });
-    expect((await dashboard.list(friend, { page: 1, limit: 1 })).items[0].invitation).toEqual(plan);
+    expect(await plans.getById(friend, plan.id)).toMatchObject({ date: input.date, from: input.from, to: input.to, status: "PENDING" });
+    expect((await dashboard.list(friend, { page: 1, limit: 1 })).items[0].invitation).toBeUndefined();
     await plans.cancel(viewer, latest.id);
     await expect(plans.respond(viewer, plan.id, false)).rejects.toMatchObject({ status: 404 });
     await expect(plans.cancel(friend, plan.id)).rejects.toMatchObject({ status: 404 });
     await plans.respond(friend, plan.id, true);
     await expect(plans.respond(friend, plan.id, false)).rejects.toMatchObject({ status: 404 });
     const feed = await dashboard.list(friend, { page: 1, limit: 20 });
-    expect(feed.items.find(item => item.teamCalendar).teamCalendar.plans[0].status).toBe("ACCEPTED");
-    expect(feed.items[0].invitation).toMatchObject({ id: plan.id, status: "ACCEPTED" });
-    expect(feed.items.filter(item => item.invitation)).toHaveLength(1);
-    expect((await dashboard.list(friend, { page: 2, limit: 1 })).items[0].type).toBe("weeklySummary");
+    expect(feed.items.find(item => item.teamCalendar).teamCalendar.plans).toBeUndefined();
+    expect(feed.items.some(item => item.invitation)).toBe(false);
+    expect((await dashboard.list(friend, { page: 2, limit: 1 })).items[0].type).toBe(feed.items[1].type);
     await expect(plans.create(viewer, { ...input, from: "18:30" })).rejects.toMatchObject({ code: "PLAN_DAY_BUSY" });
     const next = await plans.create(viewer, { ...input, date: "2099-01-16", from: "18:30" });
-    expect((await dashboard.list(friend, {})).items[0].invitation.id).toBe(next.id);
+    expect((await dashboard.list(friend, {})).items[0].invitation).toBeUndefined();
     await plans.respond(friend, next.id, false);
-    expect((await dashboard.list(friend, {})).items[0].invitation.id).toBe(plan.id);
+    expect((await dashboard.list(friend, {})).items[0].invitation).toBeUndefined();
     await plans.cancel(viewer, plan.id);
     expect((await dashboard.list(friend, {})).items[0].type).toBe("weeklySummary");
     expect(await plans.upcoming(friend)).toEqual([]);
@@ -189,6 +186,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
         { id: friend, avatarUrl: "/assets/default-avatar.png" },
       ];
       expect((await plans.upcoming(viewer))[0].participants).toMatchObject(expected);
+      await plans.respond(friend, id, true);
+      await pool.query("UPDATE planned_workouts SET starts_at=now(), ends_at=now()+interval '1 hour' WHERE id=$1", [id]);
       const { items } = await dashboard.list(friend, {});
       expect(items[0].invitation.participants).toMatchObject(expected);
       expect(items.find(item => item.teamCalendar).teamCalendar.plans[0].participants).toMatchObject(expected);
@@ -1112,7 +1111,13 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     await expect(workouts.create(owner, { plannedWorkoutId: plan.id })).rejects.toMatchObject({ status: 404 });
     await pool.query(`UPDATE planned_workouts SET starts_at=now(), ends_at=now()+interval '1 hour' WHERE id=$1`, [plan.id]);
     const other = await plans.create(guest, { ...schedule, date: "2099-02-01", participants: [owner] });
-    expect((await dashboard.list(owner, {})).items[0].invitation).toMatchObject({ id: plan.id, isToday: true });
+    const feed = await dashboard.list(owner, {});
+    expect(feed.items[0].invitation).toMatchObject({ id: plan.id, isToday: true, status: "ACCEPTED" });
+    expect(feed.items.filter(item => item.invitation)).toHaveLength(1);
+    expect(feed.items.find(item => item.teamCalendar).teamCalendar.plans).toEqual([feed.items[0].invitation]);
+    const pendingFeed = await dashboard.list(pending, {});
+    expect(pendingFeed.items.some(item => item.invitation)).toBe(false);
+    expect(pendingFeed.items.find(item => item.teamCalendar).teamCalendar.plans).toBeUndefined();
     await expect(workouts.create(pending, { plannedWorkoutId: plan.id })).rejects.toMatchObject({ status: 404 });
     await expect(workouts.create(owner, { plannedWorkoutId: plan.id, participants: [pending] }))
       .rejects.toMatchObject({ status: 409 });
