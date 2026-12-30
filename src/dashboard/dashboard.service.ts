@@ -20,7 +20,7 @@ import {
 } from "../common/pagination/pagination";
 import { ListDashboardDto } from "./dto/list-dashboard.dto";
 import { BODY_PARTS } from "../exercises/body-part";
-import { CompletedParticipantDto, LiveWorkoutDto, DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
+import { CompletedParticipantDto, LiveWorkoutDto, DashboardPeriodSummaryDto, DashboardItemType, DashboardRadarResponseDto, TeamCalendarDto, TeamCalendarDayDto } from "./responses/dashboard.response";
 
 const RECENCY_DAYS = 30;
 const RANKING_INTERVAL = 5;
@@ -87,20 +87,8 @@ type DashboardItem = {
   invitation?: PlanDto;
   teamCalendar?: TeamCalendarDto;
   rankingPosition?: number;
-  weeklySummary?: {
-    workoutCount: number;
-    setCount: number;
-    exerciseCount: number;
-    durationMinutes: number;
-    favoriteExercise?: {
-      id: string;
-      namePl: string;
-      nameEn: string;
-    };
-    favoriteExerciseSetCount?: number;
-    periodStart: Date;
-    periodEnd: Date;
-  };
+  weeklySummary?: DashboardPeriodSummaryDto;
+  monthlySummary?: DashboardPeriodSummaryDto;
 };
 
 @Injectable()
@@ -257,18 +245,19 @@ export class DashboardService {
     const now = new Date(Date.now());
     const cutoff = new Date(now.getTime() - RECENCY_DAYS * 86_400_000);
 
-    const [active, avatars, rankings, workouts, personalBests, weeklySummaries, plans] =
+    const [active, avatars, rankings, workouts, personalBests, summaries, plans] =
       await Promise.all([
         this.activeWorkouts(currentUserId),
         this.getRecentAvatarUpdates(currentUserId, cutoff),
         this.getDailyRankings(currentUserId, cutoff),
         this.getRecentCompletedWorkouts(currentUserId, cutoff),
         this.getRecentPersonalBests(currentUserId, cutoff),
-        this.getWeeklySummaries(currentUserId, cutoff, now),
+        this.getPeriodSummaries(currentUserId, cutoff, now),
         this.plans.upcoming(currentUserId),
       ]);
 
-    const [currentWeek, ...pastWeeks] = weeklySummaries;
+    const month = summaries.find(item => item.monthlySummary);
+    const [currentWeek, ...pastWeeks] = summaries.filter(item => item.weeklySummary);
     const events = [
       ...avatars,
       ...pastWeeks,
@@ -288,8 +277,8 @@ export class DashboardService {
     const invitation = scheduled.find(plan => plan.isToday && plan.status === "ACCEPTED") ?? pending ?? scheduled[0];
     if (invitation) items.push({ type: DashboardItemType.WORKOUT_INVITATION, invitation, occurredAt: null, priority: 0 });
     if (currentWeek) items.push(currentWeek);
+    if (month) items.push(month);
     items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });
-    items.push({ type: DashboardItemType.RADAR, occurredAt: null, priority: 0 });
     const lastBest = new Map<string, number>();
     let nextRanking = 0;
     const insertRankingIfDue = () => {
@@ -297,6 +286,8 @@ export class DashboardService {
         items.push(rankings[nextRanking++ % rankings.length]);
       }
     };
+    insertRankingIfDue();
+    items.push({ type: DashboardItemType.RADAR, occurredAt: null, priority: 0 });
     insertRankingIfDue();
     const liveCards: DashboardItem[] = active.map(liveWorkout => ({
       type: DashboardItemType.FRIEND_WORKOUT_ACTIVE,
@@ -559,34 +550,44 @@ export class DashboardService {
     );
   }
 
-  private async getWeeklySummaries(
+  private async getPeriodSummaries(
     currentUserId: string,
     cutoff: Date,
     now: Date,
   ): Promise<DashboardItem[]> {
-    // Generate local Mondays first so daylight saving changes preserve midnight boundaries.
+    // Convert each local midnight separately to handle daylight saving transitions.
+    // A month may start on Monday, so its start alone cannot identify the period.
     const result = await this.db.db.execute(sql`
-      WITH weeks AS (
-        SELECT monday AT TIME ZONE 'Europe/Warsaw' AS starts_at,
+      WITH local_time AS (
+        SELECT ${now}::timestamptz AT TIME ZONE 'Europe/Warsaw' AS today
+      ), bounds AS (
+        SELECT false AS monthly, monday AT TIME ZONE 'Europe/Warsaw' AS starts_at,
           (monday + interval '7 days') AT TIME ZONE 'Europe/Warsaw' AS ends_at
         FROM generate_series(
           date_trunc('week', ${cutoff}::timestamptz AT TIME ZONE 'Europe/Warsaw'),
           date_trunc('week', ${now}::timestamptz AT TIME ZONE 'Europe/Warsaw'),
           interval '7 days'
         ) AS monday
+        UNION ALL
+        SELECT true,
+          (date_trunc('month', today) - interval '1 month') AT TIME ZONE 'Europe/Warsaw',
+          date_trunc('month', today) AT TIME ZONE 'Europe/Warsaw'
+        FROM local_time WHERE extract(day FROM today) = 1
+      ), periods AS (
+        SELECT row_number() OVER () AS period_id, * FROM bounds
       ), sessions AS (
-        SELECT weeks.starts_at, w.id,
+        SELECT p.period_id, w.id,
           CASE WHEN w.started_at <= w.completed_at
             THEN EXTRACT(EPOCH FROM w.completed_at - w.started_at) ELSE 0 END AS seconds
-        FROM weeks
-        JOIN workouts w ON w.completed_at >= weeks.starts_at AND w.completed_at < weeks.ends_at
-        JOIN workout_participants p ON p.workout_id = w.id AND p.user_id = ${currentUserId}
+        FROM periods p
+        JOIN workouts w ON w.completed_at >= p.starts_at AND w.completed_at < p.ends_at
+        JOIN workout_participants wp ON wp.workout_id = w.id AND wp.user_id = ${currentUserId}
         WHERE w.status = ${WorkoutStatus.COMPLETED} AND w.completed_at <= ${now}
       ), durations AS (
-        SELECT starts_at, COUNT(*)::int AS workout_count, FLOOR(SUM(seconds) / 60)::int AS minutes
-        FROM sessions GROUP BY starts_at
+        SELECT period_id, COUNT(*)::int AS workout_count, FLOOR(SUM(seconds) / 60)::int AS minutes
+        FROM sessions GROUP BY period_id
       ), exercise_counts AS (
-        SELECT s.starts_at, e.id, e.name_pl, e.name_en, COUNT(*)::int AS set_count,
+        SELECT s.period_id, e.id, e.name_pl, e.name_en, COUNT(*)::int AS set_count,
           COUNT(DISTINCT s.id) AS workout_count
         FROM sessions s
         JOIN workout_blocks b ON b.workout_id = s.id
@@ -595,28 +596,25 @@ export class DashboardService {
         JOIN workout_exercise_sets t ON t.workout_block_exercise_id = a.id
         WHERE NOT t.is_warming AND NOT t.is_prefilled
           AND num_nonnulls(t.reps, t.weight, t.duration_seconds) > 0
-        GROUP BY s.starts_at, e.id
+        GROUP BY s.period_id, e.id
       ), exercise_stats AS (
-        SELECT DISTINCT ON (starts_at) starts_at, id, name_pl, name_en, set_count,
-          (SUM(set_count) OVER (PARTITION BY starts_at))::int AS total_sets,
-          (SUM(workout_count) OVER (PARTITION BY starts_at))::int AS total_exercises
+        SELECT DISTINCT ON (period_id) period_id, id, name_pl, name_en, set_count,
+          (SUM(set_count) OVER (PARTITION BY period_id))::int AS total_sets,
+          (SUM(workout_count) OVER (PARTITION BY period_id))::int AS total_exercises
         FROM exercise_counts
-        ORDER BY starts_at, set_count DESC, name_en, id
+        ORDER BY period_id, set_count DESC, name_en, id
       )
-      SELECT w.starts_at, LEAST(w.ends_at - interval '1 millisecond', ${now}::timestamptz) AS period_end,
+      SELECT w.monthly, w.starts_at, LEAST(w.ends_at - interval '1 millisecond', ${now}::timestamptz) AS period_end,
         COALESCE(d.workout_count, 0) AS workout_count, COALESCE(d.minutes, 0) AS minutes,
         COALESCE(f.total_sets, 0) AS total_sets, COALESCE(f.total_exercises, 0) AS total_exercises,
         f.id, f.name_pl, f.name_en, f.set_count
-      FROM weeks w
-      LEFT JOIN durations d ON d.starts_at = w.starts_at
-      LEFT JOIN exercise_stats f ON f.starts_at = w.starts_at
+      FROM periods w
+      LEFT JOIN durations d ON d.period_id = w.period_id
+      LEFT JOIN exercise_stats f ON f.period_id = w.period_id
       ORDER BY w.starts_at DESC
     `);
-    return getRows(result).map((row): DashboardItem => ({
-      type: DashboardItemType.WEEKLY_SUMMARY,
-      priority: 1.5,
-      occurredAt: new Date(row.period_end),
-      weeklySummary: {
+    return getRows(result).map((row): DashboardItem => {
+      const summary: DashboardPeriodSummaryDto = {
         workoutCount: row.workout_count,
         setCount: row.total_sets,
         exerciseCount: row.total_exercises,
@@ -625,8 +623,12 @@ export class DashboardService {
         favoriteExerciseSetCount: row.set_count ?? undefined,
         periodStart: new Date(row.starts_at),
         periodEnd: new Date(row.period_end),
-      },
-    }));
+      };
+      const base = { priority: 1.5, occurredAt: summary.periodEnd };
+      return row.monthly
+        ? { ...base, type: DashboardItemType.MONTHLY_SUMMARY, monthlySummary: summary }
+        : { ...base, type: DashboardItemType.WEEKLY_SUMMARY, weeklySummary: summary };
+    });
   }
 }
 

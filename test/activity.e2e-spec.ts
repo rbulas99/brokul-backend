@@ -146,7 +146,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     const latest = await plans.create(viewer, { ...input, date: "2099-01-20" });
     const firstFeed = await dashboard.list(friend, { page: 1, limit: 20 });
     expect(firstFeed.items.filter(item => item.invitation)).toHaveLength(1);
-    expect(firstFeed.items.slice(0, 4).map(item => item.type)).toEqual([
+    expect(firstFeed.items.filter(item => !item.monthlySummary && !item.ranking).slice(0, 4).map(item => item.type)).toEqual([
       "workoutInvitation", "weeklySummary", "teamCalendar", "radar",
     ]);
     expect(firstFeed.items[0].invitation.id).toBe(latest.id);
@@ -274,7 +274,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
 
   it("counts only the viewer's recorded working sets by body part in the selected window", async () => {
     const readRadar = async (id: string, days = 30) => {
-      const feed = await dashboard.list(id, { page: 3, limit: 1 });
+      const index = (await dashboard.list(id, {})).items.findIndex(item => item.type === "radar");
+      const feed = await dashboard.list(id, { page: index + 1, limit: 1 });
       expect(feed.items[0].type).toBe("radar");
       expect(feed.items[0].radar.map(period => period.days)).toEqual([7, 30, 90]);
       return feed.items[0].radar.find(period => period.days === days);
@@ -318,6 +319,48 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     } finally {
       await pool.query("DELETE FROM workouts WHERE id = ANY($1::uuid[])", [[recent, active, removed]]);
       await pool.query("DELETE FROM exercises WHERE id=$1", [chest]);
+    }
+  });
+
+  it("shows exactly one complete previous month only on Warsaw day one, independent of weekly boundaries", async () => {
+    const user = await account("monthlyViewer");
+    const start = "2027-02-28T23:00:00Z"; // Monday, March 1
+    const end = "2027-03-31T22:00:00Z"; // April 1 after the DST switch
+    const clock = jest.spyOn(Date, "now").mockReturnValue(Date.parse(end) - 1);
+    try {
+      for (const date of ["2027-02-28T22:59:59Z", start, "2027-03-31T21:59:59Z", end]) {
+        const id = await workout(user, "month", 0);
+        await pool.query("UPDATE workouts SET completed_at=$2, started_at=$2::timestamptz - interval '30 minutes' WHERE id=$1", [id, date]);
+        const b = await insert("INSERT INTO workout_blocks(workout_id,position) VALUES ($1,1)", id);
+        const a = await insert("INSERT INTO workout_block_exercises(block_id,user_id,exercise_id) VALUES ($1,$2,$3)", b, user, lift);
+        await pool.query(`INSERT INTO workout_exercise_sets(workout_block_exercise_id,position,reps,is_warming,is_prefilled)
+          VALUES ($1,1,6,false,false), ($1,2,6,true,false), ($1,3,8,false,true)`, [a]);
+      }
+      const monthly = async () => (await dashboard.list(user, {})).items.filter(item => item.monthlySummary);
+      expect(await monthly()).toHaveLength(0);
+      clock.mockReturnValue(Date.parse(end));
+      const { items } = await dashboard.list(user, {});
+      expect(items[1].type).toBe("monthlySummary");
+      expect(items[1].monthlySummary).toMatchObject({
+        periodStart: new Date(start), periodEnd: new Date(Date.parse(end) - 1),
+        workoutCount: 2, durationMinutes: 60, setCount: 2, exerciseCount: 2,
+        favoriteExercise: { id: lift }, favoriteExerciseSetCount: 2,
+      });
+      expect(items.find(item => item.weeklySummary?.periodStart.getTime() === Date.parse(start))
+        .weeklySummary.workoutCount).toBe(1);
+      expect((await dashboard.list(user, { page: 2, limit: 1 })).items).toEqual([items[1]]);
+      clock.mockReturnValue(Date.parse("2027-04-01T21:59:59.999Z"));
+      expect(await monthly()).toHaveLength(1);
+      clock.mockReturnValue(Date.parse("2027-04-01T22:00:00Z"));
+      expect(await monthly()).toHaveLength(0);
+      clock.mockReturnValue(Date.parse("2026-12-31T23:00:00Z"));
+      expect((await monthly())[0].monthlySummary).toMatchObject({
+        periodStart: new Date("2026-11-30T23:00:00Z"), periodEnd: new Date("2026-12-31T22:59:59.999Z"),
+        workoutCount: 0, setCount: 0, durationMinutes: 0,
+      });
+    } finally {
+      clock.mockRestore();
+      await pool.query("DELETE FROM workouts WHERE created_by=$1", [user]);
     }
   });
 
@@ -481,8 +524,9 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       visible.items.filter((i) => i.workout).map((i) => i.workout.name),
     ).toEqual(["secret2", "secret2", "secret1"]);
     expect(visible.items[0].type).toBe("weeklySummary");
-    expect(visible.items[2].type).toBe("radar");
-    expect(visible.items[1].type).toBe("teamCalendar");
+    const calendarIndex = visible.items[1].monthlySummary ? 2 : 1;
+    expect(visible.items[calendarIndex + 1].type).toBe("radar");
+    expect(visible.items[calendarIndex].type).toBe("teamCalendar");
     expect(visible.items[4].type).toBe("exerciseRanking");
     expect(visible.items.find(i => i.workout).workout).toMatchObject({
       name: "secret2",
@@ -495,8 +539,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
         dashboard.list(viewer, { page: index + 1, limit: 2 })),
     );
     expect(pages.every(p => p.meta.totalCount === visible.meta.totalCount)).toBe(true);
-    expect(pages[1].items[0].radar).toHaveLength(3);
-    expect(pages[0].items[1].teamCalendar).toBeDefined();
+    expect(pages.flatMap(p => p.items)[calendarIndex + 1].radar).toHaveLength(3);
+    expect(pages.flatMap(p => p.items)[calendarIndex].teamCalendar).toBeDefined();
     expect(pages.flatMap(p => p.items).filter(i => i.type === "teamCalendar")).toHaveLength(1);
     expect(pages.flatMap(p => p.items).filter(i => i.type === "radar")).toHaveLength(1);
     const items = pages.flatMap((p) => p.items);
@@ -564,7 +608,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
         },
       );
       const times = items
-        .filter((i) => !i.ranking && !i.radar && !i.teamCalendar)
+        .filter((i) => !i.ranking && !i.radar && !i.teamCalendar && !i.monthlySummary)
         .map((i) => i.occurredAt.getTime());
       expect(times).toEqual([...times].sort((a, b) => b - a));
     } finally {
@@ -962,7 +1006,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
       type: "friendWorkoutActive", liveWorkout: { name: "se****", exerciseCount: 0, setCount: 0, participants: [{ id: buddy }, { id: friend }] },
     });
     expect(cards[0].liveWorkout.participants[1]).not.toHaveProperty("exercises");
-    expect(feed.items.slice(0, 4).map(item => item.type)).toEqual(["weeklySummary", "teamCalendar", "radar", "friendWorkoutActive"]);
+    expect(feed.items.filter(item => !item.monthlySummary && !item.ranking).slice(0, 4).map(item => item.type)).toEqual(["weeklySummary", "teamCalendar", "radar", "friendWorkoutActive"]);
     const initial = await dashboard.preview(me, id);
     await expect(workouts.getById(me, id)).rejects.toMatchObject({ status: 403 });
     expect((await workouts.getById(me, id, "preview")).name).toBe("se****");

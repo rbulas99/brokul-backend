@@ -32,7 +32,7 @@ export class DashboardController {
     return this.dashboard.preview(req.user.id, id);
   }
 
-  @ApiOperation({ summary: "Today's accepted workout, latest pending invitation or next accepted plan, current week, team calendar, training profile and activity grouped by workout" })
+  @ApiOperation({ summary: "Today's accepted workout, latest pending invitation or next accepted plan, current week, previous month on day one, team calendar, training profile and activity grouped by workout" })
   @ApiQuery({ name: "page", required: false, type: Number, example: 1 })
   @ApiQuery({ name: "limit", required: false, type: Number, example: 20 })
   @ApiOkResponse({ type: DashboardItemResponseDto, isArray: true })

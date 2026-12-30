@@ -13,6 +13,7 @@ export enum DashboardItemType {
   WORKOUT_INVITATION = "workoutInvitation",
   TEAM_CALENDAR = "teamCalendar",
   WEEKLY_SUMMARY = "weeklySummary",
+  MONTHLY_SUMMARY = "monthlySummary",
 }
 
 export class DashboardFriendDto {
@@ -145,14 +146,14 @@ export class DashboardSetDto {
   estimatedOneRepMax: number;
 }
 
-export class DashboardWeeklySummaryDto {
+export class DashboardPeriodSummaryDto {
   @ApiProperty({ example: 3 })
   workoutCount: number;
 
   @ApiProperty({ example: 36, description: "Recorded working sets" })
   setCount: number;
 
-  @ApiProperty({ example: 12, description: "Distinct exercises per workout, summed across the week" })
+  @ApiProperty({ example: 12, description: "Distinct exercises per workout, summed across the period" })
   exerciseCount: number;
 
   @ApiProperty({ example: 155, description: "Full minutes across completed workouts" })
@@ -205,8 +206,11 @@ export class DashboardItemResponseDto {
   @ApiPropertyOptional({ type: TeamCalendarDto })
   teamCalendar?: TeamCalendarDto;
 
-  @ApiPropertyOptional({ type: () => DashboardWeeklySummaryDto })
-  weeklySummary?: DashboardWeeklySummaryDto;
+  @ApiPropertyOptional({ type: () => DashboardPeriodSummaryDto })
+  weeklySummary?: DashboardPeriodSummaryDto;
+
+  @ApiPropertyOptional({ type: () => DashboardPeriodSummaryDto, description: "Previous full calendar month, only on the first day in Europe/Warsaw." })
+  monthlySummary?: DashboardPeriodSummaryDto;
 
   @ApiPropertyOptional({ type: () => DashboardRadarResponseDto, isArray: true })
   radar?: DashboardRadarResponseDto[];
