@@ -1,3 +1,4 @@
+import { NotificationsService } from "../src/notifications/notifications";
 import { FriendsService } from "../src/friends/friends.service";
 import { UsersService } from "../src/users/users.service";
 import { execFileSync } from "child_process";
@@ -19,6 +20,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
   let directory: string;
   let pool: Pool;
   let templates: WorkoutTemplatesService;
+  let inbox: NotificationsService;
   let friends: FriendsService;
   let workouts: WorkoutsService;
   let exercises: ExercisesService;
@@ -97,6 +99,7 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     });
     const db = { db: drizzle(pool), pool } as DatabaseService;
     templates = new WorkoutTemplatesService(db);
+    inbox = new NotificationsService(db);
     friends = new FriendsService(db, new UsersService(db));
     workouts = new WorkoutsService(db);
     exercises = new ExercisesService(db);
@@ -164,7 +167,8 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     expect(feed.items[0].invitation).toMatchObject({ id: plan.id, status: "ACCEPTED" });
     expect(feed.items.filter(item => item.invitation)).toHaveLength(1);
     expect((await dashboard.list(friend, { page: 2, limit: 1 })).items[0].type).toBe("weeklySummary");
-    const next = await plans.create(viewer, { ...input, from: "18:30" });
+    await expect(plans.create(viewer, { ...input, from: "18:30" })).rejects.toMatchObject({ code: "PLAN_DAY_BUSY" });
+    const next = await plans.create(viewer, { ...input, date: "2099-01-16", from: "18:30" });
     expect((await dashboard.list(friend, {})).items[0].invitation.id).toBe(next.id);
     await plans.respond(friend, next.id, false);
     expect((await dashboard.list(friend, {})).items[0].invitation.id).toBe(plan.id);
@@ -993,5 +997,94 @@ postgres("Workout history and dashboard (PostgreSQL)", () => {
     await profile.updateProfile(friend, { showWorkoutNamesToFriends: true });
     expect((await workouts.getById(viewer, id, "preview")).name).toBe("secret");
     expect((await dashboard.list(viewer, {})).items.some(item => item.liveWorkout?.id === id)).toBe(false);
+  });
+
+  const account = (name: string) => insert(
+    "INSERT INTO users(username,username_ci,email,email_ci,password_hash) VALUES ($1::text,$1::text,$1::text,$1::text,'x')", name,
+  );
+
+  it("keeps notifications private and marks only selected events read", async () => {
+    const sender = await account("notifySender");
+    const receiver = await account("notifyReceiver");
+    const request = await friends.sendRequest(sender, receiver);
+    const [item] = (await inbox.list(receiver, {})).items;
+    expect(item).toMatchObject({ kind: "friendRequest", actorId: sender, readAt: null });
+    await inbox.read(sender, [item.id]);
+    expect(await inbox.unread(receiver)).toEqual({ unread: 1 });
+    await friends.declineRequest(receiver, request.id);
+    expect((await inbox.list(sender, {})).items[0].kind).toBe("friendDeclined");
+    const second = await friends.sendRequest(sender, receiver);
+    await friends.acceptRequest(receiver, second.id);
+    expect(await inbox.read(receiver, [item.id])).toEqual({ unread: 1 });
+    expect(await inbox.read(receiver, [item.id])).toEqual({ unread: 1 });
+    expect((await inbox.list(sender, {})).items[0].kind).toBe("friendAccepted");
+    const { id } = await plans.create(sender, { ...schedule, participants: [receiver] });
+    expect((await inbox.list(receiver, {})).items[0]).toMatchObject({ kind: "planInvitation", planId: id });
+    await plans.respond(receiver, id, true);
+    expect((await inbox.list(sender, {})).items[0].kind).toBe("planAccepted");
+    await plans.cancel(sender, id);
+    expect((await inbox.list(receiver, {})).items[0]).toMatchObject({
+      kind: "planCancelled", planId: null, planName: schedule.name,
+    });
+  });
+
+  it("reserves one day across concurrent responses, invitations and date changes", async () => {
+    const guest = await account("busyGuest");
+    const hosts = await Promise.all(["hostOne", "hostTwo", "hostThree"].map(account));
+    for (const host of hosts) await pool.query(
+      "INSERT INTO friendships(sender_id,receiver_id,status) VALUES ($1,$2,'ACCEPTED')", [host, guest],
+    );
+    const invitations = await Promise.all(hosts.slice(0, 2).map(host =>
+      plans.create(host, { ...schedule, participants: [guest] })));
+    const later = await plans.create(hosts[2], { ...schedule, date: "2099-01-16", participants: [guest] });
+    const results = await Promise.allSettled(invitations.map(plan => plans.respond(guest, plan.id, true)));
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    const lost = results.findIndex(result => result.status === "rejected");
+    const rejected = await plans.getById(hosts[lost], invitations[lost].id);
+    expect(rejected.participants.find(p => p.id === guest).status).toBe("DECLINED");
+    expect((await inbox.list(hosts[lost], {})).items[0].kind).toBe("planDeclined");
+    expect(await plans.busyFriends(hosts[2], schedule.date)).toEqual([guest]);
+    await expect(plans.invite(hosts[lost], rejected.id, [guest])).rejects.toMatchObject({ status: 409 });
+    await expect(plans.create(hosts[2], { ...schedule, participants: [guest] })).rejects.toMatchObject({ status: 409 });
+    await expect(plans.update(hosts[2], later.id, { date: schedule.date })).rejects.toMatchObject({ status: 409 });
+    expect((await plans.getById(guest, later.id)).status).toBe("PENDING");
+    const own = await plans.create(guest, { ...schedule, date: later.date });
+    expect((await plans.getById(hosts[2], later.id)).participants[1].status).toBe("DECLINED");
+    await plans.cancel(guest, own.id);
+    const parallel = await Promise.allSettled([plans.create(guest, { ...schedule, date: later.date }),
+      plans.create(guest, { ...schedule, date: later.date })]);
+    expect(parallel.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("pins and consumes only today's confirmed plan in the workout transaction", async () => {
+    const owner = await account("todayOwner");
+    const guest = await account("todayGuest");
+    const pending = await account("todayPending");
+    await pool.query(`INSERT INTO friendships(sender_id,receiver_id,status)
+      VALUES ($1,$2,'ACCEPTED'), ($1,$3,'ACCEPTED')`, [owner, guest, pending]);
+    const plan = await plans.create(owner, { ...schedule, participants: [guest, pending],
+      exercises: [{ exerciseId: lift, setsCount: 4 }] });
+    await plans.respond(guest, plan.id, true);
+    await expect(workouts.create(owner, { plannedWorkoutId: plan.id })).rejects.toMatchObject({ status: 404 });
+    await pool.query(`UPDATE planned_workouts SET starts_at=now(), ends_at=now()+interval '1 hour' WHERE id=$1`, [plan.id]);
+    const other = await plans.create(guest, { ...schedule, date: "2099-02-01", participants: [owner] });
+    expect((await dashboard.list(owner, {})).items[0].invitation).toMatchObject({ id: plan.id, isToday: true });
+    await expect(workouts.create(pending, { plannedWorkoutId: plan.id })).rejects.toMatchObject({ status: 404 });
+    await expect(workouts.create(owner, { plannedWorkoutId: plan.id, participants: [pending] }))
+      .rejects.toMatchObject({ status: 409 });
+    const active = await workouts.create(owner, { name: "Other" });
+    await expect(workouts.create(guest, { plannedWorkoutId: plan.id })).rejects.toMatchObject({ code: "WORKOUT_ACTIVE_ALREADY_EXISTS" });
+    expect(await plans.today(guest)).toHaveLength(1);
+    await pool.query("DELETE FROM workouts WHERE id=$1", [active.id]);
+    const started = await workouts.create(guest, { plannedWorkoutId: plan.id, participants: [owner] });
+    expect(started.name).toBe(plan.name);
+    expect(started.participants).toHaveLength(2);
+    expect(started.blocks[0].exercises.map(e => e.sets.length)).toEqual([4,4]);
+    expect(await plans.today(owner)).toEqual([]);
+    expect(await plans.upcoming(pending)).toEqual([]);
+    await expect(workouts.create(guest, { plannedWorkoutId: plan.id })).rejects.toMatchObject({ status: 404 });
+    await pool.query("UPDATE planned_workouts SET starts_at=now()-interval '2 days', ends_at=now()-interval '1 day' WHERE id=$1", [other.id]);
+    await plans.purgeExpired();
+    expect((await pool.query("SELECT id FROM planned_workouts WHERE id=$1", [other.id])).rows).toEqual([]);
   });
 });

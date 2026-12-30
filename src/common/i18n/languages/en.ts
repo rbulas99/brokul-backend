@@ -37,6 +37,7 @@ export default {
   WORKOUT_NOT_PARTICIPANT: "You are not a participant of this workout",
   WORKOUT_NOT_CREATOR: "Only the workout creator can do this",
   WORKOUT_NOT_ACTIVE: "Workout is not active",
+  PLAN_DAY_BUSY: "You or a selected participant already have a workout planned for this day.",
   WORKOUT_ACTIVE_ALREADY_EXISTS:
     "One of the participants already has an active workout",
   WORKOUT_ALREADY_COMPLETED: "Workout is already completed",

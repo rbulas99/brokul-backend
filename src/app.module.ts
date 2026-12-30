@@ -1,3 +1,4 @@
+import { NotificationsController, NotificationsService } from "./notifications/notifications";
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { AuthModule } from "./auth/auth.module";
@@ -30,6 +31,7 @@ import { DashboardModule } from "./dashboard/dashboard.module";
     WorkoutTemplatesModule,
     DashboardModule,
   ],
-  controllers: [HealthController],
+  providers: [NotificationsService],
+  controllers: [HealthController, NotificationsController],
 })
 export class AppModule {}

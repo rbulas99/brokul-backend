@@ -71,6 +71,8 @@ Only the creator can change the plan or manage participants.
 | Method and path relative to the base | Action |
 | --- | --- |
 | GET / | List ongoing and upcoming plans for the current member, including pending invitations |
+| GET /today | Get zero or one accepted plan for today in Warsaw |
+| GET /busy-friends?date=2099-01-15 | Get friend IDs unavailable for invitations on that date |
 | GET /:id | Read the plan and its members |
 | PATCH /:id | Edit name, description, date, from or to. Pass null to clear description. Supplying exercises replaces the list and generates new item IDs |
 | DELETE /:id | Cancel the plan |
@@ -80,3 +82,21 @@ Only the creator can change the plan or manage participants.
 | POST /:id/participants | Invite friends with `{"participants":["22222222-2222-4222-8222-222222222222"]}` |
 | DELETE /:id/participants/:userId | Remove an invitation or a confirmed participant |
 | PATCH /:id/response | Answer a pending invitation with `{"attending":true}` or `{"attending":false}` |
+
+A member can hold one accepted plan per Warsaw calendar day. Creating a plan reserves that day for its creator.
+Accepting or creating a plan declines any competing invitations for the same day. Invitations and rescheduling
+return HTTP 409 with `PLAN_DAY_BUSY` if a participant already has an accepted plan for that day.
+Expired plans disappear at their end time and are deleted on startup and every minute.
+Migration 0025 resolves legacy conflicts in favor of a hosted plan, then the earliest start time.
+
+The first dashboard slot prioritizes today's accepted plan. Any confirmed member can start it with
+`POST /workouts` and `{"plannedWorkoutId":"<uuid>"}`. The optional name overrides the plan name.
+If supplied, `participants` must match the other confirmed members. Start copies exercises and blank sets
+for the confirmed group and deletes the plan in one transaction.
+
+## Notifications
+
+Authenticated users can fetch their inbox with `GET /notifications?page=1&limit=30` (items and hasMore)
+and fetch the badge with `GET /notifications/unread`. Send `PATCH /notifications/read` with
+`{"ids":["<uuid>"]}` to mark up to 100 of the caller's notifications as read. Repeated reads are safe.
+The response contains the remaining unread count. Plan links are only returned while the viewer has access.

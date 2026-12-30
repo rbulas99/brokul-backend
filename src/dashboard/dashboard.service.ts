@@ -285,7 +285,7 @@ export class DashboardService {
     // Pick the newest unanswered invitation before sorting by training time.
     const pending = plans.find(plan => plan.status === "PENDING");
     const scheduled = plans.sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
-    const invitation = pending ?? scheduled[0];
+    const invitation = scheduled.find(plan => plan.isToday && plan.status === "ACCEPTED") ?? pending ?? scheduled[0];
     if (invitation) items.push({ type: DashboardItemType.WORKOUT_INVITATION, invitation, occurredAt: null, priority: 0 });
     if (currentWeek) items.push(currentWeek);
     items.push({ type: DashboardItemType.TEAM_CALENDAR, occurredAt: null, priority: 0 });

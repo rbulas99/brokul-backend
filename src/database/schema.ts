@@ -326,7 +326,7 @@ export const plannedWorkouts = pgTable("planned_workouts", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
   endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
-});
+}, table => ({ expiry: index("planned_workouts_expiry").on(table.endsAt) }));
 
 export const plannedWorkoutMembers = pgTable("planned_workout_members", {
   planId: uuid("plan_id").notNull().references(() => plannedWorkouts.id, { onDelete: "cascade" }),
@@ -345,4 +345,18 @@ export const plannedWorkoutExercises = pgTable("planned_workout_exercises", {
   setsCount: integer("sets_count").default(3).notNull(),
 }, table => ({
   position: uniqueIndex("planned_workout_exercises_plan_id_position_key").on(table.planId, table.position),
+}));
+
+export const notifications = pgTable("notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  actorId: uuid("actor_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  planName: text("plan_name"),
+  planId: uuid("plan_id").references(() => plannedWorkouts.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+}, table => ({
+  inbox: index("notifications_inbox").on(table.recipientId, table.createdAt.desc(), table.id.desc()),
+  plan: index("notifications_plan").on(table.planId),
 }));

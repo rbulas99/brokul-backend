@@ -14,13 +14,18 @@ import {
 export const MAX_WORKOUT_PARTICIPANTS = 10;
 
 export class CreateWorkoutDto {
-  @ApiPropertyOptional({ example: "Push day", description: "Required unless repeating a workout." })
-  @ValidateIf((dto, value) => !dto.repeatWorkoutId || value !== undefined)
+  @ApiPropertyOptional({ example: "Push day", description: "Required unless repeating or starting a planned workout." })
+  @ValidateIf((dto, value) => (!dto.repeatWorkoutId && !dto.plannedWorkoutId) || value !== undefined)
   @Transform(({ value }) => typeof value === "string" ? value.trim() : value)
   @IsString()
   @MinLength(1)
   @MaxLength(120)
   name?: string;
+
+  @ApiPropertyOptional({ format: "uuid", description: "Start today's accepted plan with its confirmed participants." })
+  @IsOptional()
+  @IsUUID()
+  plannedWorkoutId?: string;
 
   @ApiPropertyOptional({ format: "uuid", description: "Completed workout to repeat instead of a template." })
   @IsOptional()

@@ -55,20 +55,49 @@ export class WorkoutsService {
 
   async create(currentUserId: string, dto: CreateWorkoutDto) {
     const participantIds = dto.participants ?? [];
-    await this.validateCreateParticipants(currentUserId, participantIds);
+    if (!dto.plannedWorkoutId) await this.validateCreateParticipants(currentUserId, participantIds);
     const templateId =
       typeof dto.templateId === "string" && dto.templateId.trim().length > 0
         ? dto.templateId
         : undefined;
-    if ((templateId && dto.repeatWorkoutId) || (dto.repeatParticipantId && !dto.repeatWorkoutId)) {
+    if ([templateId, dto.repeatWorkoutId, dto.plannedWorkoutId].filter(Boolean).length > 1 || (dto.repeatParticipantId && !dto.repeatWorkoutId)) {
       throw new AppException(ErrorCode.VALIDATION_ERROR, 400);
     }
     const templateExercises = templateId
       ? await this.getAccessibleTemplateExercises(currentUserId, templateId)
       : [];
 
-    const finalParticipantIds = [currentUserId, ...participantIds];
     const workout = await this.db.db.transaction(async (tx) => {
+      let finalParticipantIds = [currentUserId, ...participantIds];
+      let plannedName: string | undefined;
+      let plannedExercises: { exerciseId: string; setsCount: number }[] | undefined;
+      if (dto.plannedWorkoutId) {
+        const { rows: [scheduled] } = await tx.execute<{ name: string }>(sql`
+          SELECT p.name FROM planned_workouts p
+          JOIN planned_workout_members m ON m.plan_id=p.id
+          WHERE p.id=${dto.plannedWorkoutId} AND m.user_id=${currentUserId} AND m.status='ACCEPTED'
+            AND (p.starts_at AT TIME ZONE 'Europe/Warsaw')::date=(now() AT TIME ZONE 'Europe/Warsaw')::date
+            AND p.ends_at>now() FOR UPDATE OF p
+        `);
+        if (!scheduled) throw new AppException(ErrorCode.NOT_FOUND, 404);
+        plannedName = scheduled.name;
+        const confirmed = await tx.execute<{ id: string }>(sql`
+          SELECT user_id AS id FROM planned_workout_members
+          WHERE plan_id=${dto.plannedWorkoutId} AND status='ACCEPTED'
+        `);
+        finalParticipantIds = confirmed.rows.map(person => person.id);
+        if (!finalParticipantIds.includes(currentUserId)) throw new AppException(ErrorCode.NOT_FOUND, 404);
+        if (dto.participants && (participantIds.length + 1 !== finalParticipantIds.length ||
+          finalParticipantIds.some(id => id !== currentUserId && !participantIds.includes(id))))
+          throw new AppException(ErrorCode.WORKOUT_PARTICIPANT_INVALID, 409);
+        const copied = await tx.execute<{ exerciseId: string; setsCount: number; removed: boolean }>(sql`
+          SELECT i.exercise_id AS "exerciseId", i.sets_count AS "setsCount", e.is_removed AS removed
+          FROM planned_workout_exercises i JOIN exercises e ON e.id=i.exercise_id
+          WHERE i.plan_id=${dto.plannedWorkoutId} ORDER BY i.position FOR SHARE OF e
+        `);
+        if (copied.rows.some(row => row.removed)) throw new AppException(ErrorCode.WORKOUT_EXERCISE_NOT_AVAILABLE);
+        plannedExercises = copied.rows;
+      }
       await this.lockActiveWorkoutParticipants(finalParticipantIds, tx);
       await this.ensureNoActiveWorkout(finalParticipantIds, tx);
 
@@ -78,11 +107,11 @@ export class WorkoutsService {
       if (source?.blocks.some(block => block.is_removed)) {
         throw new AppException(ErrorCode.WORKOUT_EXERCISE_NOT_AVAILABLE, 400);
       }
-      const name = dto.name?.trim() || source?.name;
+      const name = dto.name?.trim() || plannedName || source?.name;
       if (!name) throw new AppException(ErrorCode.VALIDATION_ERROR, 400);
       const plan: { exerciseId: string; assignmentId?: string; setsCount?: number }[] = source
         ? source.blocks.map(row => ({ exerciseId: row.exercise_id, assignmentId: row.assignment_id }))
-        : templateExercises;
+        : plannedExercises ?? templateExercises;
 
       const [created] = await tx
         .insert(workouts)
@@ -137,6 +166,9 @@ export class WorkoutsService {
         }
       }
 
+      if (dto.plannedWorkoutId) {
+        await tx.execute(sql`DELETE FROM planned_workouts WHERE id=${dto.plannedWorkoutId}`);
+      }
       return created;
     });
 

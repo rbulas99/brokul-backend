@@ -1,3 +1,4 @@
+import { notify } from "../notifications/notifications";
 import { historySummaryColumns, toHistorySummary } from "../workouts/history-summary";
 import { maskWorkoutName } from "../workouts/workout-name";
 import { Injectable } from "@nestjs/common";
@@ -254,8 +255,10 @@ export class FriendsService {
             status: FriendshipStatus.ACCEPTED,
             updatedAt: new Date(),
           } as Partial<FriendshipRecord>)
-          .where(eq(friendships.id, existing.id))
+          .where(and(eq(friendships.id, existing.id), eq(friendships.status, FriendshipStatus.PENDING)))
           .returning();
+        if (!accepted) throw new AppException(ErrorCode.FRIENDSHIP_CONFLICT, 409);
+        await notify(tx, "friendAccepted", currentUserId, targetUserId);
         return toRequestResponse(accepted, target);
       }
 
@@ -268,6 +271,7 @@ export class FriendsService {
             status: FriendshipStatus.PENDING,
           })
           .returning();
+        await notify(tx, "friendRequest", currentUserId, targetUserId);
         return toRequestResponse(created, target);
       } catch (err: any) {
         if (err?.code === "23505") {
@@ -290,15 +294,15 @@ export class FriendsService {
       throw new AppException(ErrorCode.FRIEND_REQUEST_NOT_FOUND, 404);
     }
 
-    const [accepted] = await this.db.db
-      .update(friendships)
-      .set({
-        status: FriendshipStatus.ACCEPTED,
-        updatedAt: new Date(),
-      } as Partial<FriendshipRecord>)
-      .where(eq(friendships.id, requestId))
-      .returning();
-    return accepted;
+    return this.db.db.transaction(async tx => {
+      const [accepted] = await tx.update(friendships)
+        .set({ status: FriendshipStatus.ACCEPTED, updatedAt: new Date() } as Partial<FriendshipRecord>)
+        .where(and(eq(friendships.id, requestId), eq(friendships.status, FriendshipStatus.PENDING)))
+        .returning();
+      if (!accepted) throw new AppException(ErrorCode.FRIEND_REQUEST_NOT_FOUND, 404);
+      await notify(tx, "friendAccepted", currentUserId, accepted.senderId);
+      return accepted;
+    });
   }
 
   async declineRequest(currentUserId: string, requestId: string) {
@@ -313,7 +317,12 @@ export class FriendsService {
       throw new AppException(ErrorCode.FRIEND_REQUEST_NOT_FOUND, 404);
     }
 
-    await this.db.db.delete(friendships).where(eq(friendships.id, requestId));
+    await this.db.db.transaction(async tx => {
+      const [deleted] = await tx.delete(friendships)
+        .where(and(eq(friendships.id, requestId), eq(friendships.status, FriendshipStatus.PENDING))).returning();
+      if (!deleted) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
+      await notify(tx, "friendDeclined", currentUserId, request.senderId);
+    });
   }
 
   async cancelRequest(currentUserId: string, requestId: string) {
@@ -328,7 +337,12 @@ export class FriendsService {
       throw new AppException(ErrorCode.FRIEND_REQUEST_NOT_FOUND, 404);
     }
 
-    await this.db.db.delete(friendships).where(eq(friendships.id, requestId));
+    await this.db.db.transaction(async tx => {
+      const [deleted] = await tx.delete(friendships)
+        .where(and(eq(friendships.id, requestId), eq(friendships.status, FriendshipStatus.PENDING))).returning();
+      if (!deleted) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
+      await notify(tx, "friendCancelled", currentUserId, request.receiverId);
+    });
   }
 
   async removeFriend(currentUserId: string, friendUserId: string) {
@@ -340,7 +354,12 @@ export class FriendsService {
     );
     if (!existing) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
 
-    await this.db.db.delete(friendships).where(eq(friendships.id, existing.id));
+    await this.db.db.transaction(async tx => {
+      const [deleted] = await tx.delete(friendships)
+        .where(and(eq(friendships.id, existing.id), eq(friendships.status, FriendshipStatus.ACCEPTED))).returning();
+      if (!deleted) throw new AppException(ErrorCode.FRIEND_NOT_FOUND, 404);
+      await notify(tx, "friendRemoved", currentUserId, friendUserId);
+    });
   }
 
   private async getFriendWeightHistory(friendUserId: string) {

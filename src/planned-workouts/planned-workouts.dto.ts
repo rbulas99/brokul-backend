@@ -97,9 +97,12 @@ export class PlanDto {
   @ApiProperty({ type: [PlanExerciseDto] }) exercises: PlanExerciseDto[];
   @ApiProperty({ nullable: true }) templateId: string | null;
   @ApiProperty({ nullable: true }) templateName: string | null;
+  @ApiProperty() isToday: boolean;
   @ApiProperty() date: string;
   @ApiProperty() from: string;
   @ApiProperty() to: string;
   @ApiProperty() status: "ACCEPTED" | "PENDING";
   @ApiProperty({ type: [MemberDto] }) participants: MemberDto[];
 }
+
+export class PlanDateDto extends PickType(CreatePlanDto, ["date"] as const) {}

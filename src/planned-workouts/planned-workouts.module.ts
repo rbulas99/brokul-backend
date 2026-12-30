@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { JwtGuard } from "../auth/jwt.guard";
 import { DatabaseModule } from "../database/database.module";
-import { CreatePlanDto, InviteDto, UpdatePlanDto, PlanDto, RespondDto } from "./planned-workouts.dto";
+import { CreatePlanDto, InviteDto, PlanDateDto, UpdatePlanDto, PlanDto, RespondDto } from "./planned-workouts.dto";
 import { PlannedWorkoutsService } from "./planned-workouts.service";
 
 import { WorkoutTemplateExerciseDto, UpdateTemplateExerciseDto } from "../workout-templates/dto/workout-template-exercise.dto";
@@ -24,6 +24,18 @@ class PlannedWorkoutsController {
   @ApiCreatedResponse({ type: PlanDto })
   create(@Req() req: any, @Body() dto: CreatePlanDto) {
     return this.plans.create(req.user.id, dto);
+  }
+
+  @Get("today")
+  @ApiOkResponse({ type: [PlanDto] })
+  today(@Req() req: any) {
+    return this.plans.today(req.user.id);
+  }
+
+  @Get("busy-friends")
+  @ApiOkResponse({ type: [String] })
+  busy(@Req() req: any, @Query() query: PlanDateDto) {
+    return this.plans.busyFriends(req.user.id, query.date);
   }
 
   @Get(":id")

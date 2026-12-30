@@ -38,6 +38,7 @@ export default {
   WORKOUT_NOT_PARTICIPANT: "Nie jesteś uczestnikiem tego treningu",
   WORKOUT_NOT_CREATOR: "Tylko twórca treningu może to zrobić",
   WORKOUT_NOT_ACTIVE: "Trening nie jest aktywny",
+  PLAN_DAY_BUSY: "Ty lub jedna z wybranych osób ma już zaplanowany trening na ten dzień.",
   WORKOUT_ACTIVE_ALREADY_EXISTS:
     "Jeden z uczestników ma już aktywny trening",
   WORKOUT_ALREADY_COMPLETED: "Trening jest już zakończony",
